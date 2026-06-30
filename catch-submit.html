@@ -66,6 +66,12 @@
           <input id="location" type="text" placeholder="e.g. north dock"/>
         </div>
 
+        <div>
+          <label for="catchTime">Catch time (optional — leave blank to use now)</label>
+          <input id="catchTime" type="datetime-local"/>
+          <p id="timeWarning" class="small" style="display:none; color:var(--warn); margin:4px 0 0;">Custom catch times are ineligible for First Catch and Record bonuses.</p>
+        </div>
+
         <button id="catchSubmitBtn" class="btn" type="submit">Submit catch</button>
       </form>
     </div>

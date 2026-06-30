@@ -120,20 +120,26 @@ function computeGameScores(game, catches){
   for(const sid in bySpecies){
     const list = bySpecies[sid].slice().sort((a,b)=>
       (new Date(a.caught_at) - new Date(b.caught_at)) || (a.id < b.id ? -1 : 1));
-    let record = null;        // highest weight seen so far in this species
-    let firstAssigned = false;
-    let currentRecordId = null;
+    // base points for all catches; bonuses computed separately over non-manual catches only
     for(const c of list){
       const base = effectivePoints(c.species);
+      breakdown[c.id] = { base, firstCatch: 0, record: 0 };
+      perCatch[c.id] = base;
+    }
+    let record = null;
+    let firstAssigned = false;
+    let currentRecordId = null;
+    for(const c of list.filter(c=>!c.time_manual)){
       let fc = 0, rec = 0;
-      if(!firstAssigned){ fc = firstBonus; firstAssigned = true; } // earliest = first catch
+      if(!firstAssigned){ fc = firstBonus; firstAssigned = true; } // earliest non-manual = first catch
       if(c.weight != null){
         const w = Number(c.weight);
-        if(record === null){ record = w; }                 // first weighed catch sets the record, no bonus
+        if(record === null){ record = w; }                 // first weighed non-manual sets the record, no bonus
         else if(w >= record + margin){ rec = recordBonus; record = w; currentRecordId = c.id; }
       }
-      breakdown[c.id] = { base, firstCatch: fc, record: rec };
-      perCatch[c.id] = base + fc + rec;
+      breakdown[c.id].firstCatch = fc;
+      breakdown[c.id].record = rec;
+      perCatch[c.id] = breakdown[c.id].base + fc + rec;
     }
     if(currentRecordId) breakdown[currentRecordId].isCurrentRecord = true;
   }
@@ -216,7 +222,7 @@ async function initGameView(){
 async function refreshGameBoards(gid, game, myId){
   const [{ data: catches }, { data: mem }] = await Promise.all([
     sb.from('catches')
-      .select('id, user_id, weight, length, bait, location, caught_at, status, species(id, name, points, status), catch_photos(url)')
+      .select('id, user_id, weight, length, bait, location, caught_at, time_manual, status, species(id, name, points, status), catch_photos(url)')
       .eq('game_id', gid),
     sb.from('game_members').select('user_id').eq('game_id', gid)
   ]);
@@ -354,7 +360,7 @@ async function initPlayer(){
   document.getElementById('plBack').href = `game.html?id=${gid}`;
 
   const { data: catches } = await sb.from('catches')
-    .select('id, user_id, weight, length, bait, location, caught_at, status, species(id, name, points, status), catch_photos(url)')
+    .select('id, user_id, weight, length, bait, location, caught_at, time_manual, status, species(id, name, points, status), catch_photos(url)')
     .eq('game_id', gid);
   const cs = catches || [];
   const scores = computeGameScores(game, cs);
@@ -845,6 +851,14 @@ async function initCatchSubmit(){
 
   previewAvatar('photo', 'photoPreview');
 
+  const catchTimeInput = document.getElementById('catchTime');
+  const timeWarning = document.getElementById('timeWarning');
+  if(catchTimeInput && timeWarning){
+    catchTimeInput.addEventListener('change', ()=>{
+      timeWarning.style.display = catchTimeInput.value ? '' : 'none';
+    });
+  }
+
   document.getElementById('catchForm').addEventListener('submit', (e)=>handleCatchSubmit(e, gid, game, profile.id));
 }
 
@@ -885,6 +899,7 @@ async function handleCatchSubmit(e, gid, game, myId){
   const lengthStr = document.getElementById('length').value.trim();
   const bait = document.getElementById('bait').value.trim();
   const locationVal = document.getElementById('location').value.trim();
+  const catchTimeVal = (document.getElementById('catchTime')||{}).value || '';
   const file = document.getElementById('photo').files[0];
 
   if(game.weight_required && !weightStr) return error(`Weight (${game.weight_unit}) is required.`);
@@ -896,6 +911,15 @@ async function handleCatchSubmit(e, gid, game, myId){
   if(weightStr && !Number.isFinite(weight)) return error('Weight must be a number.');
   if(lengthStr && !Number.isFinite(length)) return error('Length must be a number.');
 
+  let caught_at = new Date().toISOString();
+  const time_manual = !!catchTimeVal;
+  if(catchTimeVal){
+    const t = new Date(catchTimeVal);
+    if(isNaN(t.getTime())) return error('Invalid catch time.');
+    if(t > new Date()) return error('Catch time cannot be in the future.');
+    caught_at = t.toISOString();
+  }
+
   const submitBtn = document.getElementById('catchSubmitBtn');
   submitBtn.disabled = true;
 
@@ -904,7 +928,8 @@ async function handleCatchSubmit(e, gid, game, myId){
 
   const { data: created, error: insErr } = await sb.from('catches').insert({
     game_id: gid, user_id: myId, species_id: r.id,
-    weight, length, bait: bait||null, location: locationVal||null, status:'approved'
+    weight, length, bait: bait||null, location: locationVal||null, status:'approved',
+    caught_at, time_manual
   }).select('id').single();
   if(insErr){ submitBtn.disabled=false; return error('Could not save catch: '+insErr.message); }
 
@@ -960,7 +985,7 @@ async function renderMyCatches(gid, myId, game){
   // bonuses depend on all anglers' catches, so compute over the whole game,
   // then display just this user's.
   const { data: allCatches, error } = await sb.from('catches')
-    .select('id, user_id, weight, length, bait, location, caught_at, status, species(id, name, points, status), catch_photos(url)')
+    .select('id, user_id, weight, length, bait, location, caught_at, time_manual, status, species(id, name, points, status), catch_photos(url)')
     .eq('game_id', gid);
   if(error){ host.innerHTML=''; showBanner('Could not load catches: '+error.message, true); return; }
   const scores = computeGameScores(game, allCatches||[]);
@@ -1078,8 +1103,8 @@ async function renderCatchDetail(gid, game, catchId, myId){
   host.innerHTML='<div class="muted">Loading\u2026</div>';
 
   const [{ data: c, error }, { data: allCatches }, { data: mem }] = await Promise.all([
-    sb.from('catches').select('id, user_id, weight, length, bait, location, caught_at, status, species(id, name, points, status), catch_photos(id, url)').eq('id', catchId).single(),
-    sb.from('catches').select('id, user_id, weight, caught_at, status, species(id, status, points)').eq('game_id', gid),
+    sb.from('catches').select('id, user_id, weight, length, bait, location, caught_at, time_manual, status, species(id, name, points, status), catch_photos(id, url)').eq('id', catchId).single(),
+    sb.from('catches').select('id, user_id, weight, caught_at, time_manual, status, species(id, status, points)').eq('game_id', gid),
     sb.from('game_members').select('user_id').eq('game_id', gid)
   ]);
   if(error || !c){ host.innerHTML=''; showBanner('Catch not found.', true); return; }
