@@ -460,10 +460,12 @@ async function initPlayer(){
   speciesSel?.addEventListener('change', ()=> rerender(0));
   document.getElementById('plFilterBait')?.addEventListener('input', ()=> rerender(0));
   document.getElementById('plFilterLocation')?.addEventListener('input', ()=> rerender(0));
+  document.getElementById('plFilterSort')?.addEventListener('change', ()=> rerender(0));
   document.getElementById('plFilterClear')?.addEventListener('click', ()=>{
     if(speciesSel) speciesSel.value='';
     const b=document.getElementById('plFilterBait'); if(b) b.value='';
     const l=document.getElementById('plFilterLocation'); if(l) l.value='';
+    const so=document.getElementById('plFilterSort'); if(so) so.value='desc';
     rerender(0);
   });
 
@@ -479,11 +481,12 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page){
   const filterSpecies  = document.getElementById('plFilterSpecies')?.value || '';
   const filterBait     = (document.getElementById('plFilterBait')?.value || '').trim();
   const filterLocation = (document.getElementById('plFilterLocation')?.value || '').trim();
+  const sortAsc        = document.getElementById('plFilterSort')?.value === 'asc';
 
   let query = sb.from('catches')
     .select('id, user_id, weight, length, bait, location, caught_at, time_manual, status, species(id, name, points, status), catch_photos(url)', { count: 'exact' })
     .eq('game_id', gid).eq('user_id', targetId)
-    .order('caught_at', { ascending: false })
+    .order('caught_at', { ascending: sortAsc })
     .range(from, to);
   if(filterSpecies)  query = query.eq('species_id', filterSpecies);
   if(filterBait)     query = query.ilike('bait', `%${filterBait}%`);
