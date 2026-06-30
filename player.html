@@ -43,6 +43,18 @@
       </div>
 
       <h2 style="margin:16px 0 8px;">Catches</h2>
+      <div class="row" style="gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+        <select id="plFilterSpecies" style="flex:1; min-width:140px;">
+          <option value="">All species</option>
+        </select>
+        <input id="plFilterBait" type="text" placeholder="Bait…" style="flex:1; min-width:110px;"/>
+        <input id="plFilterLocation" type="text" placeholder="Location…" style="flex:1; min-width:110px;"/>
+        <select id="plFilterSort" style="width:auto;">
+          <option value="date">Newest first</option>
+          <option value="weight">Heaviest first</option>
+        </select>
+        <button id="plFilterClear" class="btn btn-ghost" type="button">Clear</button>
+      </div>
       <div id="plCatches" class="stack"></div>
     </div>
   </main>
