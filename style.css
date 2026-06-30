@@ -246,6 +246,16 @@ input[type=number]::-webkit-outer-spin-button{ -webkit-appearance:none; margin:0
 }
 *::-webkit-scrollbar-thumb:hover{background:#223357}
 
+/* ====== Mobile: prevent .ex-row controls from overflowing ====== */
+@media(max-width:560px){
+  .ex-row{ flex-wrap:wrap; }
+  /* Action cluster (buttons/selects injected after the content block) */
+  .ex-row > .row{ width:100%; justify-content:flex-end; margin-top:4px; }
+  /* Long species names in settings rows shouldn't push buttons off-screen */
+  .ex-row .ex-left{ min-width:0; flex:1; }
+  .ex-row .ex-left > div{ min-width:0; overflow-wrap:break-word; word-break:break-word; }
+}
+
 /* ====== Subtle motion on mount ====== */
 .card, .patron-card, .target-card, .ex-row, .pill, .bounty-chip{
   animation:fadeUp .25s ease both;
