@@ -220,19 +220,18 @@ async function initGameView(){
 }
 
 async function refreshGameBoards(gid, game, myId){
-  const [{ data: catches }, { data: mem }] = await Promise.all([
+  // Lightweight query for scoring — no photos, no display-only fields
+  const [{ data: scoreCatches }, { data: mem }] = await Promise.all([
     sb.from('catches')
-      .select('id, user_id, weight, length, bait, location, caught_at, time_manual, status, species(id, name, points, status), catch_photos(url)')
+      .select('id, user_id, weight, caught_at, time_manual, status, species(id, status, points)')
       .eq('game_id', gid),
     sb.from('game_members').select('user_id').eq('game_id', gid)
   ]);
-  const cs = catches || [];
   const memberIds = (mem||[]).map(m=>m.user_id);
-  const profilesMap = await fetchProfiles([...memberIds, ...cs.map(c=>c.user_id)]);
-  const challengeMap = await fetchChallengeMap(cs.map(c=>c.id));
-  const scores = computeGameScores(game, cs);
+  const scores = computeGameScores(game, scoreCatches||[]);
+  const profilesMap = await fetchProfiles(memberIds);
   renderLeaderboard(gid, game, memberIds, profilesMap, scores);
-  await renderFeed(gid, game, cs, profilesMap, scores, challengeMap, myId);
+  await renderFeed(gid, game, scores, myId, 0);
 }
 
 function renderLeaderboard(gid, game, memberIds, profilesMap, scores){
@@ -276,16 +275,51 @@ function renderLeaderboard(gid, game, memberIds, profilesMap, scores){
   };
 }
 
-async function renderFeed(gid, game, catches, profilesMap, scores, challengeMap, myId){
+const FEED_PAGE_SIZE = 20;
+
+function renderPagination(current, total, onPage){
+  const nav = document.createElement('div');
+  nav.className = 'row';
+  nav.style.cssText = 'gap:8px; justify-content:center; margin-top:12px;';
+  const prev = document.createElement('button');
+  prev.className = 'btn btn-ghost'; prev.textContent = '\u2190 Prev';
+  prev.disabled = current === 0;
+  prev.addEventListener('click', ()=> onPage(current - 1));
+  const info = document.createElement('span');
+  info.className = 'muted small'; info.style.alignSelf = 'center';
+  info.textContent = `Page ${current + 1} of ${total}`;
+  const next = document.createElement('button');
+  next.className = 'btn btn-ghost'; next.textContent = 'Next \u2192';
+  next.disabled = current >= total - 1;
+  next.addEventListener('click', ()=> onPage(current + 1));
+  nav.append(prev, info, next);
+  return nav;
+}
+
+async function renderFeed(gid, game, scores, myId, page){
   const host = document.getElementById('feed'); if(!host) return;
   host.innerHTML='<div class="muted">Loading\u2026</div>';
-  const sorted = catches.slice().sort((a,b)=> new Date(b.caught_at) - new Date(a.caught_at));
-  if(sorted.length===0){ host.innerHTML='<div class="muted">No catches yet.</div>'; return; }
 
-  const urlMap = await signedUrls(sorted.map(c=>c.catch_photos?.[0]?.url));
+  const from = page * FEED_PAGE_SIZE;
+  const to = from + FEED_PAGE_SIZE - 1;
+  const { data: catches, count } = await sb.from('catches')
+    .select('id, user_id, weight, length, bait, location, caught_at, time_manual, status, species(id, name, points, status), catch_photos(url)', { count: 'exact' })
+    .eq('game_id', gid)
+    .order('caught_at', { ascending: false })
+    .range(from, to);
+
+  const cs = catches || [];
+  if(cs.length === 0 && page === 0){ host.innerHTML='<div class="muted">No catches yet.</div>'; return; }
+
+  const [profilesMap, challengeMap, urlMap] = await Promise.all([
+    fetchProfiles(cs.map(c=>c.user_id)),
+    fetchChallengeMap(cs.map(c=>c.id)),
+    signedUrls(cs.map(c=>c.catch_photos?.[0]?.url))
+  ]);
+
   host.innerHTML='';
   const frag=document.createDocumentFragment();
-  sorted.forEach(c=>{
+  cs.forEach(c=>{
     const sp = c.species || {};
     const p = profilesMap[c.user_id] || {};
     const name = p.display_name || p.username || '?';
@@ -293,7 +327,7 @@ async function renderFeed(gid, game, catches, profilesMap, scores, challengeMap,
     const url = path ? urlMap[path] : null;
     const label = catchLabel(c, sp, scores.breakdown[c.id]);
     const ch = challengeMap[c.id];
-    const mine = c.user_id === myId;          // can't challenge own catch
+    const mine = c.user_id === myId;
     const action = catchAction(gid, c, ch, mine);
     const parts=[];
     if(c.weight != null) parts.push(`${c.weight} ${game.weight_unit}`);
@@ -313,6 +347,11 @@ async function renderFeed(gid, game, catches, profilesMap, scores, challengeMap,
     frag.appendChild(row);
   });
   host.appendChild(frag);
+
+  const totalPages = Math.ceil((count||0) / FEED_PAGE_SIZE);
+  if(totalPages > 1){
+    host.appendChild(renderPagination(page, totalPages, p => renderFeed(gid, game, scores, myId, p)));
+  }
 
   host.onclick = async (e)=>{
     const btn = e.target.closest('button[data-challenge]');
