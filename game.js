@@ -356,7 +356,7 @@ async function renderFeed(gid, game, scores, myId, page){
     const mine = c.user_id === myId;
     const action = catchAction(gid, c, ch, mine);
     const parts=[];
-    if(c.weight != null) parts.push(`${c.weight} ${game.weight_unit}`);
+    parts.push(c.weight != null ? `${c.weight} ${game.weight_unit}` : 'NA');
     if(c.length != null) parts.push(`${c.length} ${game.length_unit}`);
     const meta=parts.join(' \u00b7 ');
     const row=document.createElement('div'); row.className='ex-row'; row.style.cursor='pointer'; row.dataset.catch=c.id;
@@ -478,7 +478,7 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page){
     const mine = c.user_id === myId;
     const action = catchAction(gid, c, challengeMap[c.id], mine);
     const parts=[];
-    if(c.weight != null) parts.push(`${c.weight} ${game.weight_unit}`);
+    parts.push(c.weight != null ? `${c.weight} ${game.weight_unit}` : 'NA');
     if(c.length != null) parts.push(`${c.length} ${game.length_unit}`);
     if(c.bait)     parts.push(`on ${esc(c.bait)}`);
     if(c.location) parts.push(`at ${esc(c.location)}`);
@@ -628,7 +628,7 @@ async function renderReassignCatches(gid, game){
       const curName = esc(sp.name || '?');
       const path = c.catch_photos?.[0]?.url; const url = path ? urlMap[path] : null;
       const parts=[];
-      if(c.weight != null) parts.push(`${c.weight} ${game.weight_unit}`);
+      parts.push(c.weight != null ? `${c.weight} ${game.weight_unit}` : 'NA');
       if(c.length != null) parts.push(`${c.length} ${game.length_unit}`);
       const meta = parts.join(' \u00b7 ');
       const row=document.createElement('div'); row.className='ex-row';
@@ -1151,7 +1151,7 @@ async function renderMyCatches(gid, myId, game, page){
     const ctl = [viewLink, valuationCtl, appealCtl].filter(Boolean).join(' ');
 
     const parts = [];
-    if(c.weight != null) parts.push(`${c.weight} ${game.weight_unit}`);
+    parts.push(c.weight != null ? `${c.weight} ${game.weight_unit}` : 'NA');
     if(c.length != null) parts.push(`${c.length} ${game.length_unit}`);
     if(c.bait)     parts.push(`on ${esc(c.bait)}`);
     if(c.location) parts.push(`at ${esc(c.location)}`);
@@ -1256,7 +1256,7 @@ async function renderCatchDetail(gid, game, catchId, myId){
   const angler = (await fetchProfiles([c.user_id]))[c.user_id] || {};
 
   const parts=[];
-  if(c.weight!=null) parts.push(`${c.weight} ${game.weight_unit}`);
+  parts.push(c.weight != null ? `${c.weight} ${game.weight_unit}` : 'NA');
   if(c.length!=null) parts.push(`${c.length} ${game.length_unit}`);
   if(c.bait) parts.push(`on ${esc(c.bait)}`);
   if(c.location) parts.push(`at ${esc(c.location)}`);
