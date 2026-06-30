@@ -1035,37 +1035,45 @@ async function initMyCatches(){
     showBanner('Catch submitted. The species is awaiting pricing by the owner; it will count once priced.');
   }
 
-  await renderMyCatches(gid, profile.id, game);
+  await renderMyCatches(gid, profile.id, game, 0);
 }
 
-async function renderMyCatches(gid, myId, game){
+async function renderMyCatches(gid, myId, game, page){
   const host = document.getElementById('myCatches'); if(!host) return;
   host.innerHTML = '<div class="muted">Loading\u2026</div>';
 
-  // bonuses depend on all anglers' catches, so compute over the whole game,
-  // then display just this user's.
-  const { data: allCatches, error } = await sb.from('catches')
-    .select('id, user_id, weight, length, bait, location, caught_at, time_manual, status, species(id, name, points, status), catch_photos(url)')
-    .eq('game_id', gid);
-  if(error){ host.innerHTML=''; showBanner('Could not load catches: '+error.message, true); return; }
-  const scores = computeGameScores(game, allCatches||[]);
-  const catches = (allCatches||[]).filter(c=>c.user_id===myId)
-    .sort((a,b)=> new Date(b.caught_at) - new Date(a.caught_at));
-  if(catches.length===0){ host.innerHTML='<div class="muted">No catches yet. Submit one!</div>'; return; }
+  const from = page * FEED_PAGE_SIZE;
+  const to = from + FEED_PAGE_SIZE - 1;
 
-  const challengeMap = await fetchChallengeMap(catches.map(c=>c.id));
+  const [
+    { data: scoreCatches },
+    { data: catches, count },
+    { data: myReqs },
+    { data: myAppeals }
+  ] = await Promise.all([
+    sb.from('catches')
+      .select('id, user_id, weight, caught_at, time_manual, status, species(id, status, points)')
+      .eq('game_id', gid),
+    sb.from('catches')
+      .select('id, user_id, weight, length, bait, location, caught_at, time_manual, status, species(id, name, points, status), catch_photos(url)', { count: 'exact' })
+      .eq('game_id', gid).eq('user_id', myId)
+      .order('caught_at', { ascending: false })
+      .range(from, to),
+    sb.from('species_requests').select('species_id, status').eq('game_id', gid).eq('requested_by', myId),
+    sb.from('species_appeals').select('species_id').eq('game_id', gid).eq('appealed_by', myId)
+  ]);
 
-  const { data: myReqs } = await sb.from('species_requests')
-    .select('species_id, status').eq('game_id', gid).eq('requested_by', myId);
+  const scores = computeGameScores(game, scoreCatches||[]);
+  const cs = catches || [];
+  if(cs.length === 0 && page === 0){ host.innerHTML='<div class="muted">No catches yet. Submit one!</div>'; return; }
+
   const reqStatus = {};
   (myReqs||[]).forEach(r=>{ reqStatus[r.species_id]=r.status; });
-
-  const { data: myAppeals } = await sb.from('species_appeals')
-    .select('species_id').eq('game_id', gid).eq('appealed_by', myId);
   const appealed = new Set((myAppeals||[]).map(a=>a.species_id));
+  const challengeMap = await fetchChallengeMap(cs.map(c=>c.id));
 
   host.innerHTML='';
-  for(const c of catches){
+  for(const c of cs){
     const sp = c.species || {};
     const photoPath = c.catch_photos?.[0]?.url || null;
     const url = photoPath ? await signedUrl(photoPath) : null;
@@ -1085,7 +1093,6 @@ async function renderMyCatches(gid, myId, game){
         ? '<span class="muted">appeal sent</span>'
         : `<button class="btn btn-ghost" data-appeal="${sp.id}">Appeal (once)</button>`;
     }
-    // a View link is always useful (photos, vote state); it's your own catch so no Challenge button
     const viewLink = `<a class="btn btn-ghost" href="catch.html?id=${gid}&catch=${c.id}">View</a>`;
     const ctl = [viewLink, valuationCtl, appealCtl].filter(Boolean).join(' ');
 
@@ -1110,6 +1117,11 @@ async function renderMyCatches(gid, myId, game){
     host.appendChild(row);
   }
 
+  const totalPages = Math.ceil((count||0) / FEED_PAGE_SIZE);
+  if(totalPages > 1){
+    host.appendChild(renderPagination(page, totalPages, p => renderMyCatches(gid, myId, game, p)));
+  }
+
   host.onclick = async (e)=>{
     const reqBtn = e.target.closest('button[data-request]');
     const appealBtn = e.target.closest('button[data-appeal]');
@@ -1122,7 +1134,7 @@ async function renderMyCatches(gid, myId, game){
         return showBanner('Could not send request: '+error.message, true);
       }
       showBanner('Request sent to the owner.');
-      await renderMyCatches(gid, myId, game);
+      await renderMyCatches(gid, myId, game, page);
     } else if(appealBtn){
       const sid = appealBtn.getAttribute('data-appeal');
       const ins = await sb.from('species_appeals')
@@ -1134,7 +1146,7 @@ async function renderMyCatches(gid, myId, game){
       // flip the rejected species back to pending (no-op if someone already did)
       await sb.from('species').update({ status:'pending' }).eq('id', sid).eq('status','rejected');
       showBanner('Appeal sent. The owner will review it again.');
-      await renderMyCatches(gid, myId, game);
+      await renderMyCatches(gid, myId, game, page);
     }
   };
 }
