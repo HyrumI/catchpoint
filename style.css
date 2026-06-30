@@ -80,7 +80,7 @@ h2{font-size:1.15rem;color:var(--text)}
   padding:10px 14px; border-radius:999px;
   border:1px solid #263350; background:linear-gradient(180deg,#111a33,#0e172d);
   color:var(--text); text-decoration:none; cursor:pointer; user-select:none;
-  box-shadow:var(--shadow-sm);
+  box-shadow:var(--shadow-sm); font:inherit; appearance:none;
   transition:transform .06s ease, box-shadow .15s ease, background .2s ease, border-color .2s ease, opacity .2s ease;
 }
 .btn:hover{transform:translateY(-1px); box-shadow:0 10px 28px rgba(0,0,0,.35); border-color:#2a3a5e}
