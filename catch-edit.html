@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Edit Catch</title>
+  <link rel="icon" href="data:;base64,=" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <img id="ceAvatar" class="topbar-avatar" alt="Your avatar"/>
+      <div class="topbar-user">
+        <div id="ceName" class="topbar-name">Hi!</div>
+        <div id="ceUser" class="topbar-username">@user</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a id="ceBack" class="btn btn-ghost" href="#">Back</a>
+      <a class="btn btn-ghost" href="home.html">Home</a>
+      <button id="ceLogout" class="btn btn-ghost">Log out</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="card">
+      <h1 id="ceTitle">Edit catch</h1>
+      <div id="banner" class="banner" style="display:none;"></div>
+
+      <form id="editForm" class="form">
+        <div id="existingPhotos"></div>
+
+        <div>
+          <label for="photo">Add a photo (optional)</label>
+          <input id="photo" type="file" accept="image/*"/>
+          <img id="photoPreview" style="width:160px;height:160px;object-fit:cover;border-radius:12px;border:1px solid var(--line);background:#0a1122;margin-top:8px;display:none;"/>
+        </div>
+
+        <div>
+          <label for="speciesSelect">Species</label>
+          <select id="speciesSelect"></select>
+        </div>
+
+        <div id="otherWrap" style="display:none;">
+          <label for="otherName">New species name</label>
+          <input id="otherName" type="text" placeholder="e.g. Bluegill"/>
+          <p class="small">This is sent to the game owner to approve and price.</p>
+        </div>
+
+        <div>
+          <label id="weightLabel" for="weight">Weight</label>
+          <div class="row" style="gap:8px;">
+            <input id="weight" type="number" step="0.01" placeholder="e.g. 4.50" style="flex:1;"/>
+            <select id="weightUnit" style="width:auto;">
+              <option value="lb">lb</option>
+              <option value="kg">kg</option>
+              <option value="oz">oz</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label id="lengthLabel" for="length">Length</label>
+          <div class="row" style="gap:8px;">
+            <input id="length" type="number" step="0.01" placeholder="optional" style="flex:1;"/>
+            <select id="lengthUnit" style="width:auto;">
+              <option value="in">in</option>
+              <option value="cm">cm</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label for="bait">Bait / lure (optional)</label>
+          <input id="bait" type="text" placeholder="e.g. green spinnerbait"/>
+        </div>
+
+        <div>
+          <label for="location">Location (optional)</label>
+          <input id="location" type="text" placeholder="e.g. north dock"/>
+        </div>
+
+        <div>
+          <label for="catchTime">Catch time</label>
+          <input id="catchTime" type="datetime-local"/>
+          <p id="timeWarning" class="small" style="display:none; color:var(--warn); margin:4px 0 0;">Custom catch times are ineligible for First Catch and Record bonuses.</p>
+        </div>
+
+        <div class="row" style="gap:8px; flex-wrap:wrap;">
+          <button id="saveBtn" class="btn" type="submit">Save changes</button>
+          <button id="deleteBtn" class="btn btn-danger" type="button">Delete catch</button>
+        </div>
+      </form>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase.js"></script>
+  <script src="auth.js"></script>
+  <script src="game.js"></script>
+  <script>GamePages.initCatchEdit();</script>
+</body>
+</html>

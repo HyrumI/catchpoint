@@ -1148,7 +1148,8 @@ async function renderMyCatches(gid, myId, game, page){
         : `<button class="btn btn-ghost" data-appeal="${sp.id}">Appeal (once)</button>`;
     }
     const viewLink = `<a class="btn btn-ghost" href="catch.html?id=${gid}&catch=${c.id}">View</a>`;
-    const ctl = [viewLink, valuationCtl, appealCtl].filter(Boolean).join(' ');
+    const editLink = `<a class="btn btn-ghost" href="catch-edit.html?id=${gid}&catch=${c.id}">Edit</a>`;
+    const ctl = [viewLink, editLink, valuationCtl, appealCtl].filter(Boolean).join(' ');
 
     const parts = [];
     parts.push(c.weight != null ? `${c.weight} ${game.weight_unit}` : 'NA');
@@ -1341,11 +1342,186 @@ async function renderCatchDetail(gid, game, catchId, myId){
   });
 }
 
+// ============================================================
+// Edit & delete own catch
+// ============================================================
+async function initCatchEdit(){
+  const profile = await requireProfile(); if(!profile) return;
+  fillTopbar(profile, { nameId:'ceName', userId:'ceUser', avatarId:'ceAvatar' });
+  document.getElementById('ceLogout').addEventListener('click', logout);
+
+  const qs = new URLSearchParams(location.search);
+  const gid = qs.get('id'); const catchId = qs.get('catch');
+  if(!gid || !catchId){ location.href='home.html'; return; }
+
+  const [game, { data: c, error }] = await Promise.all([
+    loadGame(gid),
+    sb.from('catches')
+      .select('id, user_id, weight, length, bait, location, caught_at, time_manual, species_id, species(id, name, status), catch_photos(id, url)')
+      .eq('id', catchId).single()
+  ]);
+  if(!game){ showBanner('Game not found.', true); return; }
+  if(error || !c){ showBanner('Catch not found.', true); return; }
+  if(c.user_id !== profile.id){ showBanner('You can only edit your own catches.', true); return; }
+
+  document.getElementById('ceBack').href = `my-catches.html?id=${gid}`;
+  document.getElementById('ceTitle').textContent = 'Edit catch — ' + game.name;
+
+  const wLabel = document.getElementById('weightLabel');
+  const lLabel = document.getElementById('lengthLabel');
+  if(wLabel) wLabel.textContent = `Weight${game.weight_required?' *':''}`;
+  if(lLabel) lLabel.textContent = `Length${game.length_required?' *':''}`;
+  const wUnitSel = document.getElementById('weightUnit');
+  const lUnitSel = document.getElementById('lengthUnit');
+  if(wUnitSel) wUnitSel.value = game.weight_unit;
+  if(lUnitSel) lUnitSel.value = game.length_unit;
+
+  // Show existing photos
+  const existingPhotos = document.getElementById('existingPhotos');
+  if(existingPhotos && c.catch_photos?.length){
+    const urlMap = await signedUrls(c.catch_photos.map(p=>p.url));
+    const label = document.createElement('label');
+    label.textContent = 'Existing photos'; label.style.fontWeight='600';
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex; gap:8px; flex-wrap:wrap; margin-top:6px; margin-bottom:4px;';
+    c.catch_photos.forEach(p=>{
+      const url = urlMap[p.url]; if(!url) return;
+      const img = document.createElement('img');
+      img.src=url; img.style.cssText='width:80px;height:80px;object-fit:cover;border-radius:10px;border:1px solid var(--line);';
+      wrap.appendChild(img);
+    });
+    existingPhotos.appendChild(label);
+    existingPhotos.appendChild(wrap);
+  }
+
+  // Species select: active species + current species even if non-active
+  const { data: species } = await sb.from('species')
+    .select('id, name, status').eq('game_id', gid).in('status',['active','pending']).order('name');
+  let allSpecies = species || [];
+  if(c.species && !allSpecies.find(s=>s.id===c.species.id)) allSpecies = [...allSpecies, c.species];
+  const sel = document.getElementById('speciesSelect');
+  sel.innerHTML = allSpecies.map(s=>
+    `<option value="${s.id}"${s.id===c.species_id?' selected':''}>${esc(s.name)}${s.status!=='active'?' ('+s.status+')':''}</option>`
+  ).join('') + '<option value="__other__">Other (type a new one)…</option>';
+  const otherWrap = document.getElementById('otherWrap');
+  sel.addEventListener('change', ()=>{ otherWrap.style.display = sel.value==='__other__' ? '' : 'none'; });
+
+  // Pre-fill fields
+  if(c.weight != null) document.getElementById('weight').value = c.weight;
+  if(c.length != null) document.getElementById('length').value = c.length;
+  if(c.bait)     document.getElementById('bait').value = c.bait;
+  if(c.location) document.getElementById('location').value = c.location;
+
+  // Pre-fill catch time (UTC → local)
+  const catchTimeInput = document.getElementById('catchTime');
+  const timeWarning    = document.getElementById('timeWarning');
+  if(catchTimeInput && c.caught_at){
+    const d = new Date(c.caught_at);
+    catchTimeInput.value = new Date(d - d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+    catchTimeInput.dataset.original = catchTimeInput.value;
+  }
+  if(catchTimeInput && timeWarning){
+    timeWarning.style.display = c.time_manual ? '' : 'none';
+    catchTimeInput.addEventListener('change', ()=>{ timeWarning.style.display = catchTimeInput.value ? '' : 'none'; });
+  }
+
+  previewAvatar('photo', 'photoPreview');
+  const preview = document.getElementById('photoPreview');
+  document.getElementById('photo').addEventListener('change', ()=>{ if(preview) preview.style.display=''; });
+
+  document.getElementById('editForm').addEventListener('submit', (e)=>handleCatchEdit(e, gid, game, catchId, profile.id, c));
+  document.getElementById('deleteBtn').addEventListener('click', ()=>handleCatchDelete(gid, catchId, c.catch_photos||[], profile.id));
+}
+
+async function handleCatchEdit(e, gid, game, catchId, myId, original){
+  e.preventDefault();
+  const error = (m)=>showBanner(m, true);
+
+  const sel = document.getElementById('speciesSelect').value;
+  const otherName = document.getElementById('otherName').value;
+  const weightStr = document.getElementById('weight').value.trim();
+  const lengthStr = document.getElementById('length').value.trim();
+  const weightInputUnit = document.getElementById('weightUnit')?.value || game.weight_unit;
+  const lengthInputUnit = document.getElementById('lengthUnit')?.value || game.length_unit;
+  const bait        = document.getElementById('bait').value.trim();
+  const locationVal = document.getElementById('location').value.trim();
+  const catchTimeInput = document.getElementById('catchTime');
+  const catchTimeVal   = catchTimeInput?.value || '';
+  const file = document.getElementById('photo').files[0];
+
+  if(game.weight_required && !weightStr) return error('Weight is required.');
+  if(game.length_required && !lengthStr) return error('Length is required.');
+
+  const weightRaw = weightStr ? parseFloat(weightStr) : null;
+  const lengthRaw = lengthStr ? parseFloat(lengthStr) : null;
+  if(weightStr && !Number.isFinite(weightRaw)) return error('Weight must be a number.');
+  if(lengthStr && !Number.isFinite(lengthRaw)) return error('Length must be a number.');
+
+  const weight = weightRaw !== null ? convertWeight(weightRaw, weightInputUnit, game.weight_unit) : null;
+  const length = lengthRaw !== null ? convertLength(lengthRaw, lengthInputUnit, game.length_unit) : null;
+
+  // Determine caught_at + time_manual
+  let caught_at   = original.caught_at;
+  let time_manual = original.time_manual;
+  if(catchTimeVal){
+    const t = new Date(catchTimeVal);
+    if(isNaN(t.getTime())) return error('Invalid catch time.');
+    if(t > new Date()) return error('Catch time cannot be in the future.');
+    // Only mark manual if the user actually changed the value
+    if(catchTimeVal !== catchTimeInput.dataset.original){
+      caught_at   = t.toISOString();
+      time_manual = true;
+    }
+  }
+
+  const saveBtn = document.getElementById('saveBtn');
+  saveBtn.disabled = true;
+
+  // Resolve species (supports "other")
+  const r = await resolveSpeciesId(gid, sel, otherName, myId);
+  if(r.error){ saveBtn.disabled=false; return error(r.error); }
+
+  // Upload new photo if provided
+  if(file){
+    const compressed = await compressImage(file);
+    const path = `${gid}/${catchId}/${crypto.randomUUID()}.jpg`;
+    const up = await sb.storage.from('catch-photos').upload(path, compressed, { contentType:'image/jpeg' });
+    if(up.error){ saveBtn.disabled=false; return error('Photo upload failed: '+up.error.message); }
+    const photoRow = await sb.from('catch_photos').insert({ catch_id:catchId, url:path, uploaded_by:myId });
+    if(photoRow.error){
+      await sb.storage.from('catch-photos').remove([path]);
+      saveBtn.disabled=false; return error('Could not save photo: '+photoRow.error.message);
+    }
+  }
+
+  const { error: upErr } = await sb.from('catches').update({
+    species_id: r.id, weight, length,
+    bait: bait||null, location: locationVal||null,
+    caught_at, time_manual
+  }).eq('id', catchId).eq('user_id', myId);
+
+  if(upErr){ saveBtn.disabled=false; return error('Could not save: '+upErr.message); }
+  location.href = `my-catches.html?id=${gid}`;
+}
+
+async function handleCatchDelete(gid, catchId, catchPhotos, myId){
+  if(!confirm('Delete this catch? This cannot be undone.')) return;
+
+  const paths = (catchPhotos||[]).map(p=>p.url).filter(Boolean);
+  if(paths.length) await sb.storage.from('catch-photos').remove(paths);
+  await sb.from('catch_photos').delete().eq('catch_id', catchId);
+
+  const { error } = await sb.from('catches').delete().eq('id', catchId).eq('user_id', myId);
+  if(error){ return showBanner('Could not delete: '+error.message, true); }
+  location.href = `my-catches.html?id=${gid}`;
+}
+
 window.GamePages = {
   initGameView,
   initGameSettings,
   initCatchSubmit,
   initMyCatches,
   initPlayer,
-  initCatchDetail
+  initCatchDetail,
+  initCatchEdit
 };
