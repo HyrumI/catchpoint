@@ -121,11 +121,21 @@ async function fetchUsernames(ids){
   return map;
 }
 
-// fill the standard topbar (avatar / name / @username) given element ids
+// fill the standard topbar (avatar / name / @username) given element ids,
+// and wrap the topbar-left block in a profile link if it isn't already.
 function fillTopbar(profile, { nameId, userId, avatarId }, fallbackName){
   const nm=document.getElementById(nameId); if(nm) nm.textContent = profile.display_name || fallbackName || profile.username;
   const uu=document.getElementById(userId); if(uu) uu.textContent = '@'+profile.username;
   const av=document.getElementById(avatarId); if(av && profile.avatar_url) av.src = profile.avatar_url;
+  if(nm){
+    const left = nm.closest('.topbar-left');
+    if(left && !left.querySelector('.topbar-profile-link')){
+      const a = document.createElement('a');
+      a.href = 'profile.html'; a.className = 'topbar-profile-link';
+      while(left.firstChild) a.appendChild(left.firstChild);
+      left.appendChild(a);
+    }
+  }
 }
 
 // ============================================================
