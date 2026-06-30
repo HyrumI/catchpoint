@@ -381,16 +381,28 @@ async function renderJoinableGames(myId, query){
     card.innerHTML=`
       <div class="game-title">${esc(g.name)}</div>
       <div class="game-meta">Owner: @${esc(ownerMap[g.owner_id]||'?')} &middot; ${count} member${count===1?'':'s'}${g.has_password?' &middot; 🔒 Password':''}</div>
-      <div class="game-actions"><button class="btn" data-join="${g.id}">Join game</button></div>`;
+      <div class="game-actions">
+        <button class="btn" data-join="${g.id}">Join as player</button>
+        <button class="btn btn-ghost" data-view="${g.id}">Join as viewer</button>
+      </div>`;
     frag.appendChild(card);
   });
   list.appendChild(frag);
 
   list.onclick=(e)=>{
-    const btn=e.target.closest('button[data-join]'); if(!btn) return;
-    const g=games.find(x=>x.id===btn.getAttribute('data-join'));
-    if(g) attemptJoin(g);
+    const joinBtn=e.target.closest('button[data-join]');
+    if(joinBtn){ const g=games.find(x=>x.id===joinBtn.getAttribute('data-join')); if(g) attemptJoin(g); return; }
+    const viewBtn=e.target.closest('button[data-view]');
+    if(viewBtn){ const g=games.find(x=>x.id===viewBtn.getAttribute('data-view')); if(g) attemptJoinAsViewer(g); return; }
   };
+}
+
+async function attemptJoinAsViewer(game){
+  const code = window.prompt(`Enter join code for "${game.name}" (leave blank if not required):`, '');
+  if(code===null) return; // cancelled
+  const { error } = await sb.rpc('join_as_viewer', { p_game: game.id, p_code: code.trim() || null });
+  if(error) return showBanner(error.message || 'Could not join as viewer.', true);
+  location.href = `game.html?id=${game.id}`;
 }
 
 async function attemptJoin(game){

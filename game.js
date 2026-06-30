@@ -19,10 +19,14 @@ async function loadGame(id){
   return data;
 }
 
-async function isMember(gameId, userId){
+async function getMemberRole(gameId, userId){
   const { data } = await sb.from('game_members')
-    .select('user_id').eq('game_id', gameId).eq('user_id', userId).maybeSingle();
-  return !!data;
+    .select('role').eq('game_id', gameId).eq('user_id', userId).maybeSingle();
+  return data?.role || null; // null = not a member, 'player', or 'viewer'
+}
+
+async function isMember(gameId, userId){
+  return !!(await getMemberRole(gameId, userId));
 }
 
 // Signed URLs are cached in sessionStorage for 55 min (TTL is 1 h).
@@ -74,8 +78,9 @@ function catchLabel(c, sp, breakdownEntry){
 }
 
 // Build a small action control for a catch row, given any challenge on it.
-// `mine` = the viewer is the submitter (can't challenge own catch).
-function catchAction(gid, c, ch, mine){
+// `mine` = the viewer is the submitter; `isViewer` = read-only member (no actions).
+function catchAction(gid, c, ch, mine, isViewer){
+  if(isViewer) return '';
   if(ch && ch.status==='open') return `<a class="btn btn-ghost" href="catch.html?id=${gid}&catch=${c.id}">Vote</a>`;
   if(!ch && c.status==='approved' && !mine) return `<button class="btn btn-ghost" data-challenge="${c.id}">Challenge</button>`;
   return '';
@@ -199,7 +204,9 @@ async function initGameView(){
   if(!gid){ location.href='home.html'; return; }
   const game = await loadGame(gid);
   if(!game){ showBanner('Game not found.', true); return; }
-  if(!(await isMember(gid, profile.id))){ showBanner('You are not a member of this game.', true); return; }
+  const role = await getMemberRole(gid, profile.id);
+  if(!role){ showBanner('You are not a member of this game.', true); return; }
+  const isViewer = role === 'viewer';
 
   document.getElementById('gameTitle').textContent = game.name;
   const ownerMap = await fetchUsernames([game.owner_id]);
@@ -221,9 +228,9 @@ async function initGameView(){
   }
 
   const submitLink = document.getElementById('submitCatchLink');
-  if(submitLink) submitLink.href = `catch-submit.html?id=${gid}`;
+  if(submitLink){ if(!isViewer) submitLink.href=`catch-submit.html?id=${gid}`; else submitLink.style.display='none'; }
   const myLink = document.getElementById('myCatchesLink');
-  if(myLink) myLink.href = `my-catches.html?id=${gid}`;
+  if(myLink){ if(!isViewer) myLink.href=`my-catches.html?id=${gid}`; else myLink.style.display='none'; }
 
   const manage = document.getElementById('manageLink');
   if(manage){
@@ -239,25 +246,26 @@ async function initGameView(){
   }
 
   const refreshBtn = document.getElementById('refreshBtn');
-  if(refreshBtn) refreshBtn.addEventListener('click', ()=>refreshGameBoards(gid, game, profile.id));
+  if(refreshBtn) refreshBtn.addEventListener('click', ()=>refreshGameBoards(gid, game, profile.id, isViewer));
 
-  await refreshGameBoards(gid, game, profile.id);
+  await refreshGameBoards(gid, game, profile.id, isViewer);
   await renderSpeciesPublic(gid);
 }
 
-async function refreshGameBoards(gid, game, myId){
+async function refreshGameBoards(gid, game, myId, isViewer){
   // Lightweight query for scoring — no photos, no display-only fields
   const [{ data: scoreCatches }, { data: mem }] = await Promise.all([
     sb.from('catches')
       .select('id, user_id, weight, caught_at, time_manual, status, species(id, status, points)')
       .eq('game_id', gid),
-    sb.from('game_members').select('user_id').eq('game_id', gid)
+    sb.from('game_members').select('user_id, role').eq('game_id', gid)
   ]);
-  const memberIds = (mem||[]).map(m=>m.user_id);
+  // Only players appear on the leaderboard; viewers are silent observers
+  const playerIds = (mem||[]).filter(m=>m.role!=='viewer').map(m=>m.user_id);
   const scores = computeGameScores(game, scoreCatches||[]);
-  const profilesMap = await fetchProfiles(memberIds);
-  renderLeaderboard(gid, game, memberIds, profilesMap, scores);
-  await renderFeed(gid, game, scores, myId, 0);
+  const profilesMap = await fetchProfiles(playerIds);
+  renderLeaderboard(gid, game, playerIds, profilesMap, scores);
+  await renderFeed(gid, game, scores, myId, 0, isViewer);
 }
 
 function renderLeaderboard(gid, game, memberIds, profilesMap, scores){
@@ -322,7 +330,7 @@ function renderPagination(current, total, onPage){
   return nav;
 }
 
-async function renderFeed(gid, game, scores, myId, page){
+async function renderFeed(gid, game, scores, myId, page, isViewer){
   const host = document.getElementById('feed'); if(!host) return;
   host.innerHTML='<div class="muted">Loading\u2026</div>';
 
@@ -354,7 +362,7 @@ async function renderFeed(gid, game, scores, myId, page){
     const label = catchLabel(c, sp, scores.breakdown[c.id]);
     const ch = challengeMap[c.id];
     const mine = c.user_id === myId;
-    const action = catchAction(gid, c, ch, mine);
+    const action = catchAction(gid, c, ch, mine, isViewer);
     const parts=[];
     parts.push(c.weight != null ? `${c.weight} ${game.weight_unit}` : 'NA');
     if(c.length != null) parts.push(`${c.length} ${game.length_unit}`);
@@ -376,7 +384,7 @@ async function renderFeed(gid, game, scores, myId, page){
 
   const totalPages = Math.ceil((count||0) / FEED_PAGE_SIZE);
   if(totalPages > 1){
-    host.appendChild(renderPagination(page, totalPages, p => renderFeed(gid, game, scores, myId, p)));
+    host.appendChild(renderPagination(page, totalPages, p => renderFeed(gid, game, scores, myId, p, isViewer)));
   }
 
   host.onclick = async (e)=>{
@@ -990,7 +998,9 @@ async function initCatchSubmit(){
   if(!gid){ location.href='home.html'; return; }
   const game = await loadGame(gid);
   if(!game){ showBanner('Game not found.', true); return; }
-  if(!(await isMember(gid, profile.id))){ showBanner('You are not a member of this game.', true); return; }
+  const role = await getMemberRole(gid, profile.id);
+  if(!role){ showBanner('You are not a member of this game.', true); return; }
+  if(role==='viewer'){ location.href=`game.html?id=${gid}`; return; }
 
   document.getElementById('csBack').href = `game.html?id=${gid}`;
   document.getElementById('csTitle').textContent = 'Submit a catch \u2014 ' + game.name;
@@ -1153,7 +1163,9 @@ async function initMyCatches(){
   if(!gid){ location.href='home.html'; return; }
   const game = await loadGame(gid);
   if(!game){ showBanner('Game not found.', true); return; }
-  if(!(await isMember(gid, profile.id))){ showBanner('You are not a member of this game.', true); return; }
+  const role = await getMemberRole(gid, profile.id);
+  if(!role){ showBanner('You are not a member of this game.', true); return; }
+  if(role==='viewer'){ location.href=`game.html?id=${gid}`; return; }
 
   document.getElementById('mcBack').href = `game.html?id=${gid}`;
   document.getElementById('mcSubmit').href = `catch-submit.html?id=${gid}`;
