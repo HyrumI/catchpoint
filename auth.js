@@ -247,14 +247,30 @@ async function renderUserGames(myId){
   const frag=document.createDocumentFragment();
   games.forEach(g=>{
     const count=g.game_members?.[0]?.count ?? 0;
+    const isOwner = g.owner_id === myId;
     const card=document.createElement('div'); card.className='game-card';
     card.innerHTML=`
       <div class="game-title">${esc(g.name)}</div>
       <div class="game-meta">${count} member${count===1?'':'s'} &middot; Owner: @${esc(ownerMap[g.owner_id]||'?')}${g.has_password?' &middot; 🔒':''}</div>
-      <div class="game-actions"><a class="btn" href="game.html?id=${g.id}">Enter</a></div>`;
+      <div class="game-actions">
+        <a class="btn" href="game.html?id=${g.id}">Enter</a>
+        ${!isOwner?`<button class="btn btn-ghost" data-leave="${g.id}" data-name="${esc(g.name)}">Leave</button>`:''}
+      </div>`;
     frag.appendChild(card);
   });
   container.appendChild(frag);
+
+  container.onclick = async (e)=>{
+    const btn = e.target.closest('button[data-leave]');
+    if(!btn) return;
+    const gameId = btn.getAttribute('data-leave');
+    const gameName = btn.getAttribute('data-name') || 'this game';
+    if(!confirm(`Leave "${gameName}"? Your catches will remain until the owner removes them.`)) return;
+    btn.disabled = true;
+    const { error } = await sb.from('game_members').delete().eq('game_id', gameId).eq('user_id', myId);
+    if(error){ btn.disabled=false; return showBanner('Could not leave: '+error.message, true); }
+    await renderUserGames(myId);
+  };
 }
 
 // ============================================================

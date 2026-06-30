@@ -231,6 +231,8 @@ async function initGameView(){
   if(submitLink){ if(!isViewer) submitLink.href=`catch-submit.html?id=${gid}`; else submitLink.style.display='none'; }
   const myLink = document.getElementById('myCatchesLink');
   if(myLink){ if(!isViewer) myLink.href=`player.html?id=${gid}&user=${profile.id}`; else myLink.style.display='none'; }
+  const mySettingsLink = document.getElementById('mySettingsLink');
+  if(mySettingsLink){ mySettingsLink.href=`player-settings.html?id=${gid}`; mySettingsLink.style.display=''; }
 
   const manage = document.getElementById('manageLink');
   if(manage){
@@ -258,20 +260,21 @@ async function refreshGameBoards(gid, game, myId, isViewer){
     sb.from('catches')
       .select('id, user_id, weight, caught_at, time_manual, status, species(id, status, points)')
       .eq('game_id', gid),
-    sb.from('game_members').select('user_id, role').eq('game_id', gid)
+    sb.from('game_members').select('user_id, role, display_name').eq('game_id', gid)
   ]);
-  // Only players appear on the leaderboard; viewers are silent observers
   const playerIds = (mem||[]).filter(m=>m.role!=='viewer').map(m=>m.user_id);
+  const memberNames = {};
+  (mem||[]).forEach(m=>{ if(m.display_name) memberNames[m.user_id]=m.display_name; });
   const scores = computeGameScores(game, scoreCatches||[]);
   const profilesMap = await fetchProfiles(playerIds);
-  renderLeaderboard(gid, game, playerIds, profilesMap, scores);
+  renderLeaderboard(gid, game, playerIds, profilesMap, scores, memberNames);
   await Promise.all([
     renderFeed(gid, game, scores, myId, 0, isViewer),
     renderGameCarousel(gid, game, scoreCatches||[], scores)
   ]);
 }
 
-function renderLeaderboard(gid, game, memberIds, profilesMap, scores){
+function renderLeaderboard(gid, game, memberIds, profilesMap, scores, memberNames={}){
   const host = document.getElementById('leaderboard'); if(!host) return;
   host.innerHTML='';
   const rows = memberIds.map(uid=>{
@@ -285,7 +288,7 @@ function renderLeaderboard(gid, game, memberIds, profilesMap, scores){
   const frag=document.createDocumentFragment();
   rows.forEach((r, i)=>{
     const p = profilesMap[r.uid] || {};
-    const name = p.display_name || p.username || '?';
+    const name = memberNames[r.uid] || p.display_name || p.username || '?';
     const extras=[];
     if(game.show_species_count) extras.push(`${r.distinct} species`);
     if(game.show_total_catches) extras.push(`${r.total} catches`);
@@ -619,15 +622,17 @@ async function initPlayer(){
   document.getElementById('plBack').href = `game.html?id=${gid}`;
 
   // Lightweight scoring query \u2014 all catches, no photos (include name for filter dropdown)
-  const [{ data: scoreCatches }, prof] = await Promise.all([
+  const [{ data: scoreCatches }, profMap, { data: memRow }] = await Promise.all([
     sb.from('catches')
       .select('id, user_id, weight, caught_at, time_manual, status, species(id, name, status, points)')
       .eq('game_id', gid),
-    fetchProfiles([targetId]).then(m => m[targetId] || {})
+    fetchProfiles([targetId]),
+    sb.from('game_members').select('display_name').eq('game_id', gid).eq('user_id', targetId).maybeSingle()
   ]);
+  const prof = profMap[targetId] || {};
   const scores = computeGameScores(game, scoreCatches||[]);
 
-  document.getElementById('plTitle').textContent  = prof.display_name || prof.username || 'Player';
+  document.getElementById('plTitle').textContent  = memRow?.display_name || prof.display_name || prof.username || 'Player';
   document.getElementById('plHandle').textContent = '@'+(prof.username || '?');
   const av = document.getElementById('plBigAvatar'); if(av && prof.avatar_url) av.src = prof.avatar_url;
 
@@ -845,6 +850,7 @@ async function initGameSettings(){
   await renderPendingSpecies(gid);
   await renderValuationRequests(gid);
   await renderReassignCatches(gid, game);
+  await renderPlayersTab(gid, game);
 
   // tabs + pending-decisions badge
   const pending = await countPendingDecisions(gid);
@@ -1229,6 +1235,119 @@ async function renderValuationRequests(gid){
       await renderValuationRequests(gid);
     }
   };
+}
+
+// ============================================================
+// Owner: Players tab (CP-27)
+// ============================================================
+async function renderPlayersTab(gid, game){
+  const host = document.getElementById('playersList'); if(!host) return;
+  host.innerHTML = '<div class="muted">Loading…</div>';
+
+  const { data: mems } = await sb.from('game_members')
+    .select('user_id, role, display_name').eq('game_id', gid);
+  const allIds = (mems||[]).map(m=>m.user_id);
+  const profilesMap = await fetchProfiles(allIds);
+
+  const rows = (mems||[]).filter(m=>m.user_id !== game.owner_id);
+  if(!rows.length){ host.innerHTML='<div class="muted">No other members yet.</div>'; return; }
+
+  host.innerHTML='';
+  const frag = document.createDocumentFragment();
+  rows.forEach(m=>{
+    const p = profilesMap[m.user_id] || {};
+    const displayName = m.display_name || p.display_name || p.username || '?';
+    const row = document.createElement('div'); row.className='ex-row';
+    row.innerHTML=`
+      <div class="ex-left">
+        <img class="ex-avatar" ${p.avatar_url?`src="${p.avatar_url}"`:''}  alt=""/>
+        <div>
+          <div><strong>${esc(displayName)}</strong> <span class="muted small">@${esc(p.username||'?')}</span></div>
+          <div class="muted small">${m.role==='viewer'?'Viewer':'Player'}${m.display_name?` · in-game: ${esc(m.display_name)}`:''}</div>
+        </div>
+      </div>
+      <div class="row" style="gap:6px;">
+        <button class="btn btn-danger" data-remove="${m.user_id}">Remove</button>
+      </div>`;
+    frag.appendChild(row);
+  });
+  host.appendChild(frag);
+
+  host.onclick = async (e)=>{
+    const btn = e.target.closest('button[data-remove]');
+    if(!btn) return;
+    const uid = btn.getAttribute('data-remove');
+    const p = profilesMap[uid] || {};
+    const name = p.display_name || p.username || 'this player';
+    if(!confirm(`Remove ${name} from the game? This deletes all their catches and photos.`)) return;
+    btn.disabled = true;
+    await removePlayer(gid, uid);
+    await renderPlayersTab(gid, game);
+  };
+}
+
+async function removePlayer(gid, userId){
+  const { data: catches } = await sb.from('catches').select('id').eq('game_id', gid).eq('user_id', userId);
+  const catchIds = (catches||[]).map(c=>c.id);
+  if(catchIds.length){
+    const { data: photos } = await sb.from('catch_photos').select('url').in('catch_id', catchIds);
+    const paths = (photos||[]).map(p=>p.url).filter(Boolean);
+    if(paths.length) await sb.storage.from('catch-photos').remove(paths);
+    await sb.from('catches').delete().eq('game_id', gid).eq('user_id', userId);
+  }
+  await sb.from('favorites').delete().eq('game_id', gid).eq('user_id', userId);
+  const { error } = await sb.from('game_members').delete().eq('game_id', gid).eq('user_id', userId);
+  if(error) showBanner('Could not remove player: '+error.message, true);
+  else showBanner('Player removed.');
+}
+
+// ============================================================
+// Per-player in-game settings (CP-25)
+// ============================================================
+async function initPlayerSettings(){
+  const profile = await requireProfile(); if(!profile) return;
+  fillTopbar(profile, { nameId:'psName', userId:'psUser', avatarId:'psAvatar' });
+  document.getElementById('psLogout').addEventListener('click', logout);
+
+  const gid = gameIdFromUrl();
+  if(!gid){ location.href='home.html'; return; }
+  const game = await loadGame(gid);
+  if(!game){ showBanner('Game not found.', true); return; }
+  const role = await getMemberRole(gid, profile.id);
+  if(!role){ showBanner('You are not a member of this game.', true); return; }
+
+  document.getElementById('psBack').href  = `game.html?id=${gid}`;
+  document.getElementById('psTitle').textContent = `My Settings — ${game.name}`;
+
+  const { data: mem } = await sb.from('game_members')
+    .select('display_name').eq('game_id', gid).eq('user_id', profile.id).maybeSingle();
+  const nameInput = document.getElementById('psDisplayName');
+  if(nameInput) nameInput.value = mem?.display_name || '';
+
+  document.getElementById('psSaveName').addEventListener('click', async ()=>{
+    const val = nameInput?.value.trim() || null;
+    const { error } = await sb.from('game_members')
+      .update({ display_name: val || null }).eq('game_id', gid).eq('user_id', profile.id);
+    if(error) return showBanner('Could not save: '+error.message, true);
+    showBanner('In-game name saved.');
+  });
+
+  const leaveBtn = document.getElementById('psLeaveBtn');
+  if(leaveBtn){
+    if(game.owner_id === profile.id){
+      leaveBtn.disabled = true;
+      leaveBtn.title = "Owners can't leave their own game.";
+      leaveBtn.textContent = 'Leave game (owner)';
+    } else {
+      leaveBtn.addEventListener('click', async ()=>{
+        if(!confirm(`Leave "${game.name}"? Your catches will remain until the owner removes them.`)) return;
+        leaveBtn.disabled = true;
+        const { error } = await sb.from('game_members').delete().eq('game_id', gid).eq('user_id', profile.id);
+        if(error){ leaveBtn.disabled=false; return showBanner('Could not leave: '+error.message, true); }
+        location.href = 'home.html';
+      });
+    }
+  }
 }
 
 // ============================================================
@@ -1730,6 +1849,7 @@ window.GamePages = {
   initGameSettings,
   initCatchSubmit,
   initPlayer,
+  initPlayerSettings,
   initCatchDetail,
   initCatchEdit
 };
