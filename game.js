@@ -630,81 +630,120 @@ function setupSettingsTabs(pending){
   showSettingsTab(pending > 0 ? 'assign' : 'game');
 }
 
-// Owner reassigns a catch's species (fix mislabels). Rejected-species catches
-// float to the top since those are the ones most likely to need fixing.
 async function renderReassignCatches(gid, game){
   const host = document.getElementById('reassignList'); if(!host) return;
   host.innerHTML='<div class="muted">Loading\u2026</div>';
-  const [{ data: catches }, { data: active }] = await Promise.all([
-    sb.from('catches').select('id, user_id, weight, length, caught_at, species_id, species(name, status), catch_photos(url)').eq('game_id', gid),
+
+  // Load anglers + active species once; both are small and don't need pagination
+  const [{ data: anglerRows }, { data: active }] = await Promise.all([
+    sb.from('catches').select('user_id').eq('game_id', gid),
     sb.from('species').select('id, name').eq('game_id', gid).eq('status','active').order('name')
   ]);
-  const cs = catches || [];
-  if(cs.length===0){ host.innerHTML='<div class="muted">No catches yet.</div>'; return; }
-  const nameMap = await fetchUsernames(cs.map(c=>c.user_id));
-  const urlMap = await signedUrls(cs.map(c=>c.catch_photos?.[0]?.url));
+  const anglerIds = [...new Set((anglerRows||[]).map(c=>c.user_id))];
+  const nameMap = await fetchUsernames(anglerIds);
   const opts = (active||[]).map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');
-
-  const rank = c => (c.species?.status==='rejected' ? 0 : 1);
-  cs.sort((a,b)=> rank(a)-rank(b) || (new Date(b.caught_at) - new Date(a.caught_at)));
-
-  // angler filter dropdown (distinct anglers who have catches)
-  const anglerIds = [...new Set(cs.map(c=>c.user_id))]
-    .sort((a,b)=> (nameMap[a]||'').localeCompare(nameMap[b]||''));
   const anglerOpts = '<option value="">All anglers</option>'
-    + anglerIds.map(uid=>`<option value="${uid}">@${esc(nameMap[uid]||'?')}</option>`).join('');
-
-  const renderRows = (filterUser)=>{
-    const listHost = document.getElementById('reassignRows');
-    listHost.innerHTML='';
-    const frag=document.createDocumentFragment();
-    cs.filter(c=> !filterUser || c.user_id===filterUser).forEach(c=>{
-      const sp = c.species || {};
-      const rej = sp.status==='rejected';
-      const curName = esc(sp.name || '?');
-      const path = c.catch_photos?.[0]?.url; const url = path ? urlMap[path] : null;
-      const parts=[];
-      parts.push(c.weight != null ? `${c.weight} ${game.weight_unit}` : 'NA');
-      if(c.length != null) parts.push(`${c.length} ${game.length_unit}`);
-      const meta = parts.join(' \u00b7 ');
-      const row=document.createElement('div'); row.className='ex-row';
-      row.innerHTML=`
-        <div class="ex-left" style="flex:1;">
-          ${url?`<img class="ex-avatar" style="width:64px;height:64px;" src="${url}" alt="catch"/>`:''}
-          <div>
-            <div><strong>${curName}</strong> ${rej?'<span class="muted">(rejected)</span>':''}</div>
-            <div class="muted small">@${esc(nameMap[c.user_id]||'?')}${meta?' \u00b7 '+meta:''}</div>
-            <div class="muted small">${formatTime(c.caught_at)}</div>
-          </div>
-        </div>
-        <div class="row" style="gap:8px;">
-          <select data-reassign="${c.id}"><option value="">reassign to\u2026</option>${opts}</select>
-          <button class="btn" data-savereassign="${c.id}">Save</button>
-        </div>`;
-      frag.appendChild(row);
-    });
-    if(!frag.childNodes.length){ listHost.innerHTML='<div class="muted">No catches for this angler.</div>'; }
-    else listHost.appendChild(frag);
-  };
+    + [...anglerIds].sort((a,b)=>(nameMap[a]||'').localeCompare(nameMap[b]||''))
+      .map(uid=>`<option value="${uid}">@${esc(nameMap[uid]||'?')}</option>`).join('');
 
   host.innerHTML = `
-    <div style="margin-bottom:10px; max-width:280px;">
-      <select id="reassignAngler">${anglerOpts}</select>
+    <div class="row" style="gap:8px; flex-wrap:wrap; margin-bottom:10px;">
+      <select id="reassignAngler" style="flex:1; min-width:140px;">${anglerOpts}</select>
+      <input id="reassignSearch" type="text" placeholder="Species, bait, location\u2026" style="flex:2; min-width:180px;"/>
+      <button id="reassignClear" class="btn btn-ghost" type="button">Clear</button>
     </div>
     <div id="reassignRows" class="stack"></div>`;
-  renderRows('');
-  document.getElementById('reassignAngler').addEventListener('change', (e)=> renderRows(e.target.value));
 
-  host.onclick = async (e)=>{
+  const rerender = (page)=> renderReassignRows(gid, game, nameMap, opts, page);
+  document.getElementById('reassignAngler').addEventListener('change', ()=> rerender(0));
+  document.getElementById('reassignSearch').addEventListener('input',  ()=> rerender(0));
+  document.getElementById('reassignClear').addEventListener('click', ()=>{
+    document.getElementById('reassignAngler').value='';
+    document.getElementById('reassignSearch').value='';
+    rerender(0);
+  });
+
+  await rerender(0);
+}
+
+async function renderReassignRows(gid, game, nameMap, opts, page){
+  const listHost = document.getElementById('reassignRows'); if(!listHost) return;
+  listHost.innerHTML='<div class="muted">Loading\u2026</div>';
+
+  const filterAngler = document.getElementById('reassignAngler')?.value || '';
+  const filterSearch = (document.getElementById('reassignSearch')?.value || '').trim();
+
+  const from = page * FEED_PAGE_SIZE;
+  const to   = from + FEED_PAGE_SIZE - 1;
+
+  let query = sb.from('catches')
+    .select('id, user_id, weight, length, bait, location, caught_at, species_id, species(id, name, status), catch_photos(url)', { count:'exact' })
+    .eq('game_id', gid)
+    .order('caught_at', { ascending: false })
+    .range(from, to);
+
+  if(filterAngler) query = query.eq('user_id', filterAngler);
+
+  if(filterSearch){
+    const { data: sp } = await sb.from('species').select('id').eq('game_id', gid).ilike('name', `%${filterSearch}%`);
+    const spIds = (sp||[]).map(s=>s.id);
+    const orParts = [`bait.ilike.%${filterSearch}%`, `location.ilike.%${filterSearch}%`];
+    if(spIds.length) orParts.push(`species_id.in.(${spIds.join(',')})`);
+    query = query.or(orParts.join(','));
+  }
+
+  const { data: catches, count } = await query;
+  const cs = catches || [];
+  const hasFilter = filterAngler || filterSearch;
+  if(cs.length===0 && page===0){
+    listHost.innerHTML=`<div class="muted">${hasFilter?'No catches match the filter.':'No catches yet.'}</div>`;
+    return;
+  }
+
+  const urlMap = await signedUrls(cs.map(c=>c.catch_photos?.[0]?.url));
+  listHost.innerHTML='';
+  const frag=document.createDocumentFragment();
+  cs.forEach(c=>{
+    const sp = c.species || {};
+    const rej = sp.status==='rejected';
+    const path = c.catch_photos?.[0]?.url; const url = path ? urlMap[path] : null;
+    const parts=[];
+    parts.push(c.weight != null ? `${c.weight} ${game.weight_unit}` : 'NA');
+    if(c.length != null) parts.push(`${c.length} ${game.length_unit}`);
+    const meta = parts.join(' \u00b7 ');
+    const row=document.createElement('div'); row.className='ex-row';
+    row.innerHTML=`
+      <div class="ex-left" style="flex:1;">
+        ${url?`<img class="ex-avatar" style="width:64px;height:64px;" src="${url}" alt="catch"/>`:''}
+        <div>
+          <div><strong>${esc(sp.name||'?')}</strong> ${rej?'<span class="muted">(rejected)</span>':''}</div>
+          <div class="muted small">@${esc(nameMap[c.user_id]||'?')}${meta?' \u00b7 '+meta:''}</div>
+          <div class="muted small">${formatTime(c.caught_at)}</div>
+        </div>
+      </div>
+      <div class="row" style="gap:8px;">
+        <select data-reassign="${c.id}"><option value="">reassign to\u2026</option>${opts}</select>
+        <button class="btn" data-savereassign="${c.id}">Save</button>
+      </div>`;
+    frag.appendChild(row);
+  });
+  listHost.appendChild(frag);
+
+  const totalPages = Math.ceil((count||0) / FEED_PAGE_SIZE);
+  if(totalPages > 1){
+    listHost.appendChild(renderPagination(page, totalPages, p=> renderReassignRows(gid, game, nameMap, opts, p)));
+  }
+
+  listHost.onclick = async (e)=>{
     const btn = e.target.closest('button[data-savereassign]'); if(!btn) return;
     const cid = btn.getAttribute('data-savereassign');
-    const select = host.querySelector(`select[data-reassign="${cid}"]`);
+    const select = listHost.querySelector(`select[data-reassign="${cid}"]`);
     const newSid = select.value;
     if(!newSid) return showBanner('Pick a species to reassign to.', true);
     const { error } = await sb.from('catches').update({ species_id:newSid }).eq('id', cid);
     if(error) return showBanner('Could not reassign: '+error.message, true);
     showBanner('Catch reassigned.');
-    await renderReassignCatches(gid, game);
+    await renderReassignRows(gid, game, nameMap, opts, page);
   };
 }
 
