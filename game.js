@@ -1234,9 +1234,8 @@ async function renderMyCatches(gid, myId, game, page){
         ? '<span class="muted">appeal sent</span>'
         : `<button class="btn btn-ghost" data-appeal="${sp.id}">Appeal (once)</button>`;
     }
-    const viewLink = `<a class="btn btn-ghost" href="catch.html?id=${gid}&catch=${c.id}">View</a>`;
     const editLink = `<a class="btn btn-ghost" href="catch-edit.html?id=${gid}&catch=${c.id}">Edit</a>`;
-    const ctl = [viewLink, editLink, valuationCtl, appealCtl].filter(Boolean).join(' ');
+    const ctl = [editLink, valuationCtl, appealCtl].filter(Boolean).join(' ');
 
     const parts = [];
     parts.push(c.weight != null ? `${c.weight} ${game.weight_unit}` : 'NA');
@@ -1245,7 +1244,7 @@ async function renderMyCatches(gid, myId, game, page){
     if(c.location) parts.push(`at ${esc(c.location)}`);
     const meta = parts.join(' \u00b7 ');
 
-    const row=document.createElement('div'); row.className='ex-row';
+    const row=document.createElement('div'); row.className='ex-row'; row.style.cursor='pointer'; row.dataset.catch=c.id;
     row.innerHTML = `
       <div class="ex-left">
         ${url?`<img class="ex-avatar" style="width:72px;height:72px;" src="${url}" alt="catch photo"/>`:''}
@@ -1267,6 +1266,11 @@ async function renderMyCatches(gid, myId, game, page){
   host.onclick = async (e)=>{
     const reqBtn = e.target.closest('button[data-request]');
     const appealBtn = e.target.closest('button[data-appeal]');
+    if(!reqBtn && !appealBtn){
+      if(e.target.closest('.btn')) return;
+      const row = e.target.closest('[data-catch]');
+      if(row){ location.href = `catch.html?id=${gid}&catch=${row.getAttribute('data-catch')}`; return; }
+    }
     if(reqBtn){
       const sid = reqBtn.getAttribute('data-request');
       const { error } = await sb.from('species_requests')
