@@ -319,6 +319,7 @@ async function handleCreateGame(e){
     owner_id: profile.id,
     password: hasPassword ? pass : null,
     has_password: hasPassword,
+    join_code: hasPassword ? pass : null,
     first_catch_bonus: firstCatchBonus,
     record_bonus: recordBonus,
     record_margin: recordMargin,
@@ -364,7 +365,7 @@ async function renderJoinableGames(myId, query){
 
   const { data: allGames, error } = await sb
     .from('games')
-    .select('id, name, owner_id, has_password, game_members(count)');
+    .select('id, name, owner_id, has_password, join_code, game_members(count)');
   if(error){ showBanner('Could not load games: '+error.message, true); return; }
 
   const games=(allGames||[])
@@ -383,7 +384,7 @@ async function renderJoinableGames(myId, query){
     const card=document.createElement('div'); card.className='game-card';
     card.innerHTML=`
       <div class="game-title">${esc(g.name)}</div>
-      <div class="game-meta">Owner: @${esc(ownerMap[g.owner_id]||'?')} &middot; ${count} member${count===1?'':'s'}${g.has_password?' &middot; 🔒 Password':''}</div>
+      <div class="game-meta">Owner: @${esc(ownerMap[g.owner_id]||'?')} &middot; ${count} member${count===1?'':'s'}${g.has_password?' &middot; 🔒 Password':g.join_code?' &middot; 🔒 Join code':''}</div>
       <div class="game-actions">
         <button class="btn" data-join="${g.id}">Join as player</button>
         <button class="btn btn-ghost" data-view="${g.id}">Join as viewer</button>
