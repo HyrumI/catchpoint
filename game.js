@@ -95,8 +95,9 @@ function pointsLabel(sp, breakdownEntry){
   if(sp.status==='retired')  return '<span class="muted">retired \u2014 0 pts</span>';
   const b = breakdownEntry || { base:(Number(sp.points)||0), firstCatch:0, record:0 };
   let html = `<span class="bounty-chip">${b.base} pts</span>`;
-  if(b.firstCatch) html += ` <span class="bounty-chip" style="color:#d1fae5;border-color:#194531;">+${b.firstCatch} first catch</span>`;
-  if(b.record)     html += ` <span class="bounty-chip" style="color:#ffe6b0;border-color:#4a3410;">+${b.record} record</span>`;
+  if(b.firstCatch) html += ` <span class="bounty-chip" style="color:#d1fae5;border-color:#194531;">+${b.firstCatch} First Catch</span>`;
+  if(b.record && b.isCurrentRecord)  html += ` <span class="bounty-chip" style="color:#ffe6b0;border-color:#4a3410;">+${b.record} Current Record</span>`;
+  if(b.record && !b.isCurrentRecord) html += ` <span class="bounty-chip" style="color:#ffe6b0;border-color:#4a3410;">+${b.record} Previous Record</span>`;
   return html;
 }
 
@@ -122,6 +123,7 @@ function computeGameScores(game, catches){
       (new Date(a.caught_at) - new Date(b.caught_at)) || (a.id < b.id ? -1 : 1));
     let record = null;        // highest weight seen so far in this species
     let firstAssigned = false;
+    let currentRecordId = null;
     for(const c of list){
       const base = effectivePoints(c.species);
       let fc = 0, rec = 0;
@@ -129,11 +131,12 @@ function computeGameScores(game, catches){
       if(c.weight != null){
         const w = Number(c.weight);
         if(record === null){ record = w; }                 // first weighed catch sets the record, no bonus
-        else if(w >= record + margin){ rec = recordBonus; record = w; }
+        else if(w >= record + margin){ rec = recordBonus; record = w; currentRecordId = c.id; }
       }
       breakdown[c.id] = { base, firstCatch: fc, record: rec };
       perCatch[c.id] = base + fc + rec;
     }
+    if(currentRecordId) breakdown[currentRecordId].isCurrentRecord = true;
   }
 
   const perPlayer = {};
