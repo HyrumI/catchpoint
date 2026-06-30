@@ -275,7 +275,7 @@ function renderLeaderboard(gid, game, memberIds, profilesMap, scores){
   };
 }
 
-const FEED_PAGE_SIZE = 20;
+const FEED_PAGE_SIZE = 10;
 
 function renderPagination(current, total, onPage){
   const nav = document.createElement('div');
