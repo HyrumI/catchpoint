@@ -265,7 +265,10 @@ async function refreshGameBoards(gid, game, myId, isViewer){
   const scores = computeGameScores(game, scoreCatches||[]);
   const profilesMap = await fetchProfiles(playerIds);
   renderLeaderboard(gid, game, playerIds, profilesMap, scores);
-  await renderFeed(gid, game, scores, myId, 0, isViewer);
+  await Promise.all([
+    renderFeed(gid, game, scores, myId, 0, isViewer),
+    renderGameCarousel(gid, game, scoreCatches||[], scores)
+  ]);
 }
 
 function renderLeaderboard(gid, game, memberIds, profilesMap, scores){
@@ -416,6 +419,137 @@ async function renderSpeciesPublic(gid){
 }
 
 // ============================================================
+// Highlights carousels (CP-29, CP-31)
+// ============================================================
+async function renderGameCarousel(gid, game, scoreCatches, scores){
+  const host = document.getElementById('gameCarousel'); if(!host) return;
+  const { breakdown } = scores;
+
+  const tagMap = {};  // catchId -> string[]
+  for(const c of scoreCatches){
+    const b = breakdown[c.id]; if(!b) continue;
+    if(b.firstCatch  > 0)  (tagMap[c.id] = tagMap[c.id]||[]).push('First');
+    if(b.isCurrentRecord)  (tagMap[c.id] = tagMap[c.id]||[]).push('Record');
+  }
+  const highlightIds = Object.keys(tagMap);
+
+  const [highlightRes, recentRes] = await Promise.all([
+    highlightIds.length
+      ? sb.from('catches').select('id, species(name), catch_photos(url)').in('id', highlightIds)
+      : Promise.resolve({ data: [] }),
+    sb.from('catches')
+      .select('id, species(name), catch_photos(url)')
+      .eq('game_id', gid).eq('status', 'approved')
+      .order('caught_at', { ascending: false })
+      .limit(30)
+  ]);
+
+  const photoData = {};
+  (highlightRes.data||[]).forEach(c=>{ photoData[c.id]=c; });
+
+  let recentAdded = 0;
+  for(const c of (recentRes.data||[])){
+    if(recentAdded >= 5) break;
+    if(!(c.catch_photos||[]).length) continue;
+    if(!photoData[c.id]) photoData[c.id] = c;
+    if(!tagMap[c.id]){ tagMap[c.id] = ['Recent']; recentAdded++; }
+  }
+
+  const items = Object.keys(tagMap).map(id=>{
+    const c = photoData[id]||{};
+    const photo = (c.catch_photos||[])[0]?.url||null;
+    return { id, tags: tagMap[id], photo, species: c.species?.name||'?' };
+  }).filter(i=>i.photo);
+
+  if(!items.length){ host.innerHTML=''; return; }
+
+  const urlMap = await signedUrls(items.map(i=>i.photo));
+
+  const cards = items.map(item=>{
+    const url = urlMap[item.photo]||'';
+    const t = item.tags;
+    const label = t.length>1    ? `${t.join(' & ')} – ${item.species}`
+                : t[0]==='Recent' ? item.species
+                :                   `${t[0]} – ${item.species}`;
+    return `<div class="carousel-card" data-catch="${item.id}">
+      ${url?`<img src="${url}" alt=""/>`:''}
+      <div class="carousel-label">${esc(label)}</div>
+    </div>`;
+  }).join('');
+
+  host.innerHTML = `<div class="carousel">${cards}</div>`;
+  host.querySelector('.carousel').addEventListener('click', e=>{
+    const card = e.target.closest('[data-catch]');
+    if(card) location.href = `catch.html?id=${gid}&catch=${card.dataset.catch}`;
+  });
+}
+
+async function renderPlayerCarousel(gid, game, scoreCatches, scores, targetId, myId, isSelf){
+  const host = document.getElementById('plCarousel'); if(!host) return;
+  const { breakdown } = scores;
+
+  const tagMap = {};
+  const biggestId = scores.perPlayer[targetId]?.biggest?.id;
+  if(biggestId) (tagMap[biggestId] = tagMap[biggestId]||[]).push('Biggest');
+
+  for(const c of scoreCatches){
+    if(c.user_id !== targetId) continue;
+    const b = breakdown[c.id]; if(!b) continue;
+    if(b.firstCatch  > 0) (tagMap[c.id] = tagMap[c.id]||[]).push('First');
+    if(b.isCurrentRecord) (tagMap[c.id] = tagMap[c.id]||[]).push('Record');
+  }
+  const highlightIds = Object.keys(tagMap);
+
+  const [highlightRes, favRes] = await Promise.all([
+    highlightIds.length
+      ? sb.from('catches').select('id, species(name), catch_photos(url)').in('id', highlightIds)
+      : Promise.resolve({ data: [] }),
+    isSelf
+      ? sb.from('favorites').select('catch_id, catches(id, species(name), catch_photos(url))').eq('user_id', myId).eq('game_id', gid)
+      : Promise.resolve({ data: [] })
+  ]);
+
+  const photoData = {};
+  (highlightRes.data||[]).forEach(c=>{ photoData[c.id]=c; });
+
+  for(const row of (favRes.data||[])){
+    const c = row.catches; if(!c) continue;
+    if(!photoData[c.id]) photoData[c.id] = c;
+    if(!tagMap[c.id]) tagMap[c.id] = [];
+    if(!tagMap[c.id].includes('★')) tagMap[c.id].push('★');
+  }
+
+  const items = Object.keys(tagMap).map(id=>{
+    const c = photoData[id]||{};
+    const photo = (c.catch_photos||[])[0]?.url||null;
+    return { id, tags: tagMap[id], photo, species: c.species?.name||'?' };
+  }).filter(i=>i.photo);
+
+  if(!items.length){ host.innerHTML=''; return; }
+
+  const urlMap = await signedUrls(items.map(i=>i.photo));
+
+  const cards = items.map(item=>{
+    const url = urlMap[item.photo]||'';
+    const mainTags = item.tags.filter(t=>t!=='★');
+    const hasFav   = item.tags.includes('★');
+    let label;
+    if(mainTags.length) label = (hasFav?'★ ':'') + mainTags.join(' & ') + ` – ${item.species}`;
+    else                label = `★ ${item.species}`;
+    return `<div class="carousel-card" data-catch="${item.id}">
+      ${url?`<img src="${url}" alt=""/>`:''}
+      <div class="carousel-label">${esc(label)}</div>
+    </div>`;
+  }).join('');
+
+  host.innerHTML = `<div class="carousel">${cards}</div>`;
+  host.querySelector('.carousel').addEventListener('click', e=>{
+    const card = e.target.closest('[data-catch]');
+    if(card) location.href = `catch.html?id=${gid}&catch=${card.dataset.catch}`;
+  });
+}
+
+// ============================================================
 // Player stats page
 // ============================================================
 async function initPlayer(){
@@ -484,7 +618,10 @@ async function initPlayer(){
     rerender(0);
   });
 
-  await rerender(0);
+  await Promise.all([
+    renderPlayerCarousel(gid, game, scoreCatches||[], scores, targetId, profile.id, isSelf),
+    rerender(0)
+  ]);
 }
 
 async function renderPlayerCatches(gid, game, scores, targetId, myId, page, isSelf=false){
@@ -1230,11 +1367,13 @@ async function renderCatchDetail(gid, game, catchId, myId){
   const host=document.getElementById('catchDetail'); if(!host) return;
   host.innerHTML='<div class="muted">Loading\u2026</div>';
 
-  const [{ data: c, error }, { data: allCatches }, { data: mem }] = await Promise.all([
+  const [{ data: c, error }, { data: allCatches }, { data: mem }, { data: favRow }] = await Promise.all([
     sb.from('catches').select('id, user_id, weight, length, bait, location, caught_at, time_manual, status, species(id, name, points, status), catch_photos(id, url)').eq('id', catchId).single(),
     sb.from('catches').select('id, user_id, weight, caught_at, time_manual, status, species(id, status, points)').eq('game_id', gid),
-    sb.from('game_members').select('user_id').eq('game_id', gid)
+    sb.from('game_members').select('user_id').eq('game_id', gid),
+    sb.from('favorites').select('id').eq('user_id', myId).eq('catch_id', catchId).maybeSingle()
   ]);
+  const isFav = !!favRow;
   if(error || !c){ host.innerHTML=''; showBanner('Catch not found.', true); return; }
   const sp = c.species || {};
   const memberCount = (mem||[]).length;
@@ -1310,7 +1449,24 @@ async function renderCatchDetail(gid, game, catchId, myId){
     <div><strong style="font-size:1.2rem;">${esc(sp.name||'?')}</strong> ${catchLabel(c, sp, scores.breakdown[c.id])}</div>
     <div class="muted small" style="margin:4px 0;">by @${esc(angler.username||'?')}${meta?' \u00b7 '+meta:''} \u00b7 ${formatTime(c.caught_at)}</div>
     ${photosHtml}
+    <div style="margin-top:8px;">
+      <button id="cdFavBtn" class="btn btn-ghost">${isFav ? '&#9733; Favorited' : '&#9734; Favorite'}</button>
+    </div>
     <div style="margin-top:12px;">${challengeHtml}</div>`;
+
+  const favBtn = document.getElementById('cdFavBtn');
+  if(favBtn) favBtn.addEventListener('click', async ()=>{
+    favBtn.disabled = true;
+    if(isFav){
+      await sb.from('favorites').delete().eq('user_id', myId).eq('catch_id', catchId);
+    } else {
+      const { count } = await sb.from('favorites').select('id', { count:'exact', head:true }).eq('user_id', myId).eq('game_id', gid);
+      if(count >= 10){ favBtn.disabled=false; return showBanner('You can only have 10 favorites per game.', true); }
+      const { error: favErr } = await sb.from('favorites').insert({ user_id: myId, catch_id: catchId, game_id: gid });
+      if(favErr){ favBtn.disabled=false; return showBanner('Could not save favorite.', true); }
+    }
+    await renderCatchDetail(gid, game, catchId, myId);
+  });
 
   const openBtn=document.getElementById('cdOpenChallenge');
   if(openBtn) openBtn.addEventListener('click', ()=> openChallengeAndGo(gid, catchId));

@@ -321,3 +321,25 @@ hr{ border:none; border-top:1px solid var(--line); margin:16px 0; }
 
 /* Game cards animate in too */
 .game-card{ animation:fadeUp .25s ease both; }
+
+/* ====== Highlights Carousel (CP-29/31) ====== */
+.carousel{
+  display:flex; gap:8px; overflow-x:auto; padding:4px 0 10px;
+  scrollbar-width:none;
+}
+.carousel::-webkit-scrollbar{ display:none; }
+.carousel-card{
+  flex:0 0 auto; width:90px; border-radius:10px;
+  position:relative; cursor:pointer; overflow:hidden;
+  border:1px solid var(--line); background:#0a1122;
+  transition:transform .08s ease, box-shadow .15s ease;
+}
+.carousel-card:hover{ transform:translateY(-2px); box-shadow:var(--shadow-sm); }
+.carousel-card img{ width:90px; height:90px; object-fit:cover; display:block; }
+.carousel-label{
+  position:absolute; bottom:0; left:0; right:0;
+  padding:3px 5px; font-size:.68rem; font-weight:700;
+  background:rgba(0,0,0,.72); color:#fff;
+  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  line-height:1.35;
+}
