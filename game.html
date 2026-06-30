@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Game</title>
+  <link rel="icon" href="data:;base64,=" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <img id="gvAvatar" class="topbar-avatar" alt="Your avatar"/>
+      <div class="topbar-user">
+        <div id="gvName" class="topbar-name">Hi!</div>
+        <div id="gvUser" class="topbar-username">@user</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a class="btn btn-ghost" href="home.html">Home</a>
+      <button id="gvLogout" class="btn btn-ghost">Log out</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="card">
+      <div id="banner" class="banner" style="display:none;"></div>
+
+      <div class="hud">
+        <div class="title">
+          <span id="gameTitle">Game</span>
+          <span class="muted">owner <span id="gameOwner">@owner</span></span>
+        </div>
+        <div class="stats">
+          <a id="submitCatchLink" class="btn" href="#">+ Submit a catch</a>
+          <a id="myCatchesLink" class="btn btn-ghost" href="#">Your catches</a>
+          <a id="manageLink" class="btn btn-ghost" href="#" style="display:none;">Game Management <span id="manageBadge" class="bounty-chip" style="display:none; background:var(--warn); color:#1a1206; border-color:var(--warn);">0</span></a>
+        </div>
+      </div>
+
+      <p class="small" id="bonusSummary" style="margin:10px 0 0;"></p>
+
+      <div class="row" style="justify-content:space-between; align-items:center; margin:18px 0 8px;">
+        <h2 style="margin:0;">Leaderboard</h2>
+        <button id="refreshBtn" class="btn btn-ghost" type="button">Refresh</button>
+      </div>
+      <div id="leaderboard" class="stack"></div>
+
+      <h2 style="margin:18px 0 8px;">Catch feed</h2>
+      <div id="feed" class="stack"></div>
+
+      <h2 style="margin:18px 0 8px;">Species &amp; points</h2>
+      <div id="speciesList" class="stack"></div>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase.js"></script>
+  <script src="auth.js"></script>
+  <script src="game.js"></script>
+  <script>GamePages.initGameView();</script>
+</body>
+</html>

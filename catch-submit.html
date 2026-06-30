@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Submit a Catch</title>
+  <link rel="icon" href="data:;base64,=" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <img id="csAvatar" class="topbar-avatar" alt="Your avatar"/>
+      <div class="topbar-user">
+        <div id="csName" class="topbar-name">Hi!</div>
+        <div id="csUser" class="topbar-username">@user</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a id="csBack" class="btn btn-ghost" href="#">Back to Game</a>
+      <a class="btn btn-ghost" href="home.html">Home</a>
+      <button id="csLogout" class="btn btn-ghost">Log out</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="card">
+      <h1 id="csTitle">Submit a catch</h1>
+      <div id="banner" class="banner" style="display:none;"></div>
+
+      <form id="catchForm" class="form">
+        <div>
+          <label for="speciesSelect">Species</label>
+          <select id="speciesSelect"></select>
+        </div>
+
+        <div id="otherWrap" style="display:none;">
+          <label for="otherName">New species name</label>
+          <input id="otherName" type="text" placeholder="e.g. Bluegill"/>
+          <p class="small">This is sent to the game owner to approve and price. Your catch saves now and counts once it's priced.</p>
+        </div>
+
+        <div>
+          <label id="weightLabel" for="weight">Weight</label>
+          <input id="weight" type="number" step="0.01" placeholder="e.g. 4.50"/>
+        </div>
+
+        <div>
+          <label id="lengthLabel" for="length">Length</label>
+          <input id="length" type="number" step="0.01" placeholder="optional"/>
+        </div>
+
+        <div>
+          <label for="bait">Bait / lure (optional)</label>
+          <input id="bait" type="text" placeholder="e.g. green spinnerbait"/>
+        </div>
+
+        <div>
+          <label for="location">Location (optional)</label>
+          <input id="location" type="text" placeholder="e.g. north dock"/>
+        </div>
+
+        <div>
+          <label for="photo">Photo *</label>
+          <input id="photo" type="file" accept="image/*" required/>
+        </div>
+
+        <button id="catchSubmitBtn" class="btn" type="submit">Submit catch</button>
+      </form>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase.js"></script>
+  <script src="auth.js"></script>
+  <script src="game.js"></script>
+  <script>GamePages.initCatchSubmit();</script>
+</body>
+</html>

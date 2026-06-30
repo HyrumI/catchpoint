@@ -1,0 +1,1158 @@
+// ============================================================
+// game.js  --  in-game pages
+// Ticket 2: game landing, owner species/bonus settings + approval queues.
+// Ticket 3: catch submission, your-catches view, owner catch-field settings.
+// Ticket 4: scoring engine (browser-side), leaderboard, feed, player pages.
+//
+// Reuses helpers defined globally in auth.js: sb, esc, showBanner, formatTime,
+// requireProfile, fillTopbar, fetchUsernames, logout, txt, intVal, floatVal.
+// Load order on these pages: supabase.js -> auth.js -> game.js
+// ============================================================
+
+function gameIdFromUrl(){ return new URLSearchParams(location.search).get('id'); }
+
+async function loadGame(id){
+  const { data, error } = await sb.from('games')
+    .select('id, name, owner_id, has_password, first_catch_bonus, record_bonus, record_margin, weight_required, weight_unit, length_required, length_unit, show_species_count, show_total_catches, show_biggest_fish, created_at')
+    .eq('id', id).single();
+  if(error) return null;
+  return data;
+}
+
+async function isMember(gameId, userId){
+  const { data } = await sb.from('game_members')
+    .select('user_id').eq('game_id', gameId).eq('user_id', userId).maybeSingle();
+  return !!data;
+}
+
+async function signedUrl(path){
+  const { data, error } = await sb.storage.from('catch-photos').createSignedUrl(path, 3600);
+  return error ? null : data.signedUrl;
+}
+
+// Batch-sign many paths -> { path: signedUrl }
+async function signedUrls(paths){
+  const map={}; const list=[...new Set((paths||[]).filter(Boolean))];
+  if(list.length===0) return map;
+  const { data, error } = await sb.storage.from('catch-photos').createSignedUrls(list, 3600);
+  if(error || !data) return map;
+  data.forEach(d=>{ if(d.signedUrl && !d.error) map[d.path]=d.signedUrl; });
+  return map;
+}
+
+// Label for a catch, accounting for challenge state first, then species pricing.
+function catchLabel(c, sp, breakdownEntry){
+  if(c.status==='challenged') return '<span class="bounty-chip" style="background:var(--warn);color:#1a1206;border-color:var(--warn);">under challenge</span>';
+  if(c.status==='rejected')   return '<span class="muted">removed by vote \u2014 0 pts</span>';
+  return pointsLabel(sp, breakdownEntry);
+}
+
+// Build a small action control for a catch row, given any challenge on it.
+// `mine` = the viewer is the submitter (can't challenge own catch).
+function catchAction(gid, c, ch, mine){
+  const view = `<a class="btn btn-ghost" href="catch.html?id=${gid}&catch=${c.id}">View</a>`;
+  if(ch && ch.status==='open') return `<a class="btn btn-ghost" href="catch.html?id=${gid}&catch=${c.id}">Vote</a>`;
+  if(!ch && c.status==='approved' && !mine) return `${view} <button class="btn btn-ghost" data-challenge="${c.id}">Challenge</button>`;
+  return view;
+}
+
+// Fetch challenges for a set of catch ids -> { catchId: { id, status } }
+async function fetchChallengeMap(catchIds){
+  const map={}; const ids=[...new Set((catchIds||[]).filter(Boolean))];
+  if(ids.length===0) return map;
+  const { data } = await sb.from('challenges').select('id, catch_id, status').in('catch_id', ids);
+  (data||[]).forEach(ch=>{ map[ch.catch_id]=ch; });
+  return map;
+}
+
+async function openChallengeAndGo(gid, catchId){
+  const { error } = await sb.rpc('open_challenge', { p_catch: catchId });
+  if(error) return showBanner(error.message || 'Could not open challenge.', true);
+  location.href = `catch.html?id=${gid}&catch=${catchId}`;
+}
+
+async function fetchProfiles(ids){
+  const map={}; const u=[...new Set((ids||[]).filter(Boolean))];
+  if(u.length===0) return map;
+  const { data } = await sb.from('profiles').select('id, username, display_name, avatar_url').in('id', u);
+  (data||[]).forEach(p=>{ map[p.id]=p; });
+  return map;
+}
+
+// ============================================================
+// Scoring engine (browser-side)
+// ============================================================
+function effectivePoints(sp){
+  return (sp && sp.status==='active') ? (Number(sp.points)||0) : 0;
+}
+
+// Build the points label for a catch. Active species show base points plus a
+// small chip for each bonus earned so people can see why totals differ.
+// Non-active species show a status label instead.
+function pointsLabel(sp, breakdownEntry){
+  if(sp.status==='pending')  return '<span class="muted">awaiting pricing</span>';
+  if(sp.status==='rejected') return '<span class="muted">not approved \u2014 0 pts</span>';
+  if(sp.status==='retired')  return '<span class="muted">retired \u2014 0 pts</span>';
+  const b = breakdownEntry || { base:(Number(sp.points)||0), firstCatch:0, record:0 };
+  let html = `<span class="bounty-chip">${b.base} pts</span>`;
+  if(b.firstCatch) html += ` <span class="bounty-chip" style="color:#d1fae5;border-color:#194531;">+${b.firstCatch} first catch</span>`;
+  if(b.record)     html += ` <span class="bounty-chip" style="color:#ffe6b0;border-color:#4a3410;">+${b.record} record</span>`;
+  return html;
+}
+
+// Given the game settings and all approved catches, return:
+//   perCatch:  { catchId -> points (species pts + bonuses) }
+//   perPlayer: { userId -> { score, total, species:Set, biggest:{weight,species,id} } }
+function computeGameScores(game, catches){
+  const margin      = Number(game.record_margin)||0;
+  const firstBonus  = Number(game.first_catch_bonus)||0;
+  const recordBonus = Number(game.record_bonus)||0;
+
+  const perCatch = {};        // catchId -> total points
+  const breakdown = {};       // catchId -> { base, firstCatch, record }
+
+  // bonuses are computed within each active species, across all anglers
+  const bySpecies = {};
+  for(const c of catches){
+    const sp = c.species || {};
+    if(sp.status==='active' && c.status==='approved'){ (bySpecies[sp.id] = bySpecies[sp.id] || []).push(c); }
+  }
+  for(const sid in bySpecies){
+    const list = bySpecies[sid].slice().sort((a,b)=>
+      (new Date(a.caught_at) - new Date(b.caught_at)) || (a.id < b.id ? -1 : 1));
+    let record = null;        // highest weight seen so far in this species
+    let firstAssigned = false;
+    for(const c of list){
+      const base = effectivePoints(c.species);
+      let fc = 0, rec = 0;
+      if(!firstAssigned){ fc = firstBonus; firstAssigned = true; } // earliest = first catch
+      if(c.weight != null){
+        const w = Number(c.weight);
+        if(record === null){ record = w; }                 // first weighed catch sets the record, no bonus
+        else if(w >= record + margin){ rec = recordBonus; record = w; }
+      }
+      breakdown[c.id] = { base, firstCatch: fc, record: rec };
+      perCatch[c.id] = base + fc + rec;
+    }
+  }
+
+  const perPlayer = {};
+  for(const c of catches){
+    const sp = c.species || {};
+    if(c.status && c.status!=='approved') continue;  // challenged / removed-by-vote -> out of stats
+    if(sp.status==='rejected') continue;             // rejected species -> out of stats
+    const u = c.user_id;
+    const p = perPlayer[u] = perPlayer[u] || { score:0, total:0, species:new Set(), biggest:null };
+    p.score += perCatch[c.id] || 0;
+    p.total += 1;
+    if(sp.status==='active') p.species.add(sp.id);
+    if(c.weight != null && (p.biggest===null || Number(c.weight) > Number(p.biggest.weight))){
+      p.biggest = { weight:c.weight, species:sp.name, id:c.id };
+    }
+  }
+  return { perCatch, breakdown, perPlayer };
+}
+
+// ============================================================
+// Game landing page (leaderboard + feed + species reference)
+// ============================================================
+async function initGameView(){
+  const profile = await requireProfile(); if(!profile) return;
+  fillTopbar(profile, { nameId:'gvName', userId:'gvUser', avatarId:'gvAvatar' });
+  document.getElementById('gvLogout').addEventListener('click', logout);
+
+  const gid = gameIdFromUrl();
+  if(!gid){ location.href='home.html'; return; }
+  const game = await loadGame(gid);
+  if(!game){ showBanner('Game not found.', true); return; }
+  if(!(await isMember(gid, profile.id))){ showBanner('You are not a member of this game.', true); return; }
+
+  document.getElementById('gameTitle').textContent = game.name;
+  const ownerMap = await fetchUsernames([game.owner_id]);
+  document.getElementById('gameOwner').textContent = '@'+(ownerMap[game.owner_id] || '?');
+
+  const bonus = document.getElementById('bonusSummary');
+  if(bonus){
+    bonus.textContent =
+      `First-catch bonus: ${game.first_catch_bonus} pts \u00b7 ` +
+      `Record bonus: ${game.record_bonus} pts \u00b7 ` +
+      `Record margin: ${game.record_margin} ${game.weight_unit}`;
+  }
+
+  const submitLink = document.getElementById('submitCatchLink');
+  if(submitLink) submitLink.href = `catch-submit.html?id=${gid}`;
+  const myLink = document.getElementById('myCatchesLink');
+  if(myLink) myLink.href = `my-catches.html?id=${gid}`;
+
+  const manage = document.getElementById('manageLink');
+  if(manage){
+    if(game.owner_id === profile.id){
+      manage.href = `game-settings.html?id=${gid}`;
+      manage.style.display='';
+      const n = await countPendingDecisions(gid);
+      const badge = document.getElementById('manageBadge');
+      if(badge && n > 0){ badge.textContent = n; badge.style.display=''; }
+    } else {
+      manage.style.display='none';
+    }
+  }
+
+  const refreshBtn = document.getElementById('refreshBtn');
+  if(refreshBtn) refreshBtn.addEventListener('click', ()=>refreshGameBoards(gid, game, profile.id));
+
+  await refreshGameBoards(gid, game, profile.id);
+  await renderSpeciesPublic(gid);
+}
+
+async function refreshGameBoards(gid, game, myId){
+  const [{ data: catches }, { data: mem }] = await Promise.all([
+    sb.from('catches')
+      .select('id, user_id, weight, length, bait, location, caught_at, status, species(id, name, points, status), catch_photos(url)')
+      .eq('game_id', gid),
+    sb.from('game_members').select('user_id').eq('game_id', gid)
+  ]);
+  const cs = catches || [];
+  const memberIds = (mem||[]).map(m=>m.user_id);
+  const profilesMap = await fetchProfiles([...memberIds, ...cs.map(c=>c.user_id)]);
+  const challengeMap = await fetchChallengeMap(cs.map(c=>c.id));
+  const scores = computeGameScores(game, cs);
+  renderLeaderboard(gid, game, memberIds, profilesMap, scores);
+  await renderFeed(gid, game, cs, profilesMap, scores, challengeMap, myId);
+}
+
+function renderLeaderboard(gid, game, memberIds, profilesMap, scores){
+  const host = document.getElementById('leaderboard'); if(!host) return;
+  host.innerHTML='';
+  const rows = memberIds.map(uid=>{
+    const s = scores.perPlayer[uid] || { score:0, total:0, species:new Set(), biggest:null };
+    return { uid, score:s.score, total:s.total, distinct:(s.species?s.species.size:0), biggest:s.biggest };
+  });
+  rows.sort((a,b)=> b.score - a.score ||
+    (profilesMap[a.uid]?.username||'').localeCompare(profilesMap[b.uid]?.username||''));
+  if(rows.length===0){ host.innerHTML='<div class="muted">No players yet.</div>'; return; }
+
+  const frag=document.createDocumentFragment();
+  rows.forEach((r, i)=>{
+    const p = profilesMap[r.uid] || {};
+    const name = p.display_name || p.username || '?';
+    const extras=[];
+    if(game.show_species_count) extras.push(`${r.distinct} species`);
+    if(game.show_total_catches) extras.push(`${r.total} catches`);
+    if(game.show_biggest_fish && r.biggest) extras.push(`biggest ${r.biggest.weight} ${game.weight_unit}`);
+    const row=document.createElement('div'); row.className='ex-row'; row.style.cursor='pointer';
+    row.setAttribute('data-player', r.uid);
+    row.innerHTML=`
+      <div class="ex-left" style="align-items:center;">
+        <div class="pill-value" style="width:28px; text-align:center;">${i+1}</div>
+        <img class="ex-avatar" ${p.avatar_url?`src="${p.avatar_url}"`:''} alt=""/>
+        <div>
+          <div><strong>${esc(name)}</strong> <span class="muted">@${esc(p.username||'?')}</span></div>
+          ${extras.length?`<div class="muted small">${extras.join(' \u00b7 ')}</div>`:''}
+        </div>
+      </div>
+      <div class="bounty-chip" style="font-size:1rem;">${r.score} pts</div>`;
+    frag.appendChild(row);
+  });
+  host.appendChild(frag);
+
+  host.onclick=(e)=>{
+    const row=e.target.closest('[data-player]'); if(!row) return;
+    location.href=`player.html?id=${gid}&user=${row.getAttribute('data-player')}`;
+  };
+}
+
+async function renderFeed(gid, game, catches, profilesMap, scores, challengeMap, myId){
+  const host = document.getElementById('feed'); if(!host) return;
+  host.innerHTML='<div class="muted">Loading\u2026</div>';
+  const sorted = catches.slice().sort((a,b)=> new Date(b.caught_at) - new Date(a.caught_at));
+  if(sorted.length===0){ host.innerHTML='<div class="muted">No catches yet.</div>'; return; }
+
+  const urlMap = await signedUrls(sorted.map(c=>c.catch_photos?.[0]?.url));
+  host.innerHTML='';
+  const frag=document.createDocumentFragment();
+  sorted.forEach(c=>{
+    const sp = c.species || {};
+    const p = profilesMap[c.user_id] || {};
+    const name = p.display_name || p.username || '?';
+    const path = c.catch_photos?.[0]?.url;
+    const url = path ? urlMap[path] : null;
+    const label = catchLabel(c, sp, scores.breakdown[c.id]);
+    const ch = challengeMap[c.id];
+    const mine = c.user_id === myId;          // can't challenge own catch
+    const action = catchAction(gid, c, ch, mine);
+    const parts=[];
+    if(c.weight != null) parts.push(`${c.weight} ${game.weight_unit}`);
+    if(c.length != null) parts.push(`${c.length} ${game.length_unit}`);
+    const meta=parts.join(' \u00b7 ');
+    const row=document.createElement('div'); row.className='ex-row';
+    row.innerHTML=`
+      <div class="ex-left">
+        ${url?`<img class="ex-avatar" style="width:64px;height:64px;" src="${url}" alt="catch"/>`:''}
+        <div>
+          <div><strong>${esc(sp.name||'?')}</strong> ${label}</div>
+          <div class="muted small">${esc(name)}${meta?' \u00b7 '+meta:''}</div>
+          <div class="muted small">${formatTime(c.caught_at)}</div>
+        </div>
+      </div>
+      <div class="row" style="gap:6px;">${action}</div>`;
+    frag.appendChild(row);
+  });
+  host.appendChild(frag);
+
+  host.onclick = async (e)=>{
+    const btn = e.target.closest('button[data-challenge]'); if(!btn) return;
+    await openChallengeAndGo(gid, btn.getAttribute('data-challenge'));
+  };
+}
+
+async function renderSpeciesPublic(gid){
+  const host = document.getElementById('speciesList'); if(!host) return;
+  host.innerHTML='';
+  const { data: species, error } = await sb.from('species')
+    .select('id, name, points').eq('game_id', gid).eq('status','active')
+    .order('points', { ascending:false }).order('name');
+  if(error){ showBanner('Could not load species: '+error.message, true); return; }
+  if(!species || species.length===0){
+    host.innerHTML = '<div class="muted">No species set up yet.</div>'; return;
+  }
+  const frag=document.createDocumentFragment();
+  species.forEach(s=>{
+    const row=document.createElement('div'); row.className='ex-row';
+    row.innerHTML = `<div><strong>${esc(s.name)}</strong></div><div class="bounty-chip">${s.points} pts</div>`;
+    frag.appendChild(row);
+  });
+  host.appendChild(frag);
+}
+
+// ============================================================
+// Player stats page
+// ============================================================
+async function initPlayer(){
+  const profile = await requireProfile(); if(!profile) return;
+  fillTopbar(profile, { nameId:'plName', userId:'plUser', avatarId:'plAvatar' });
+  document.getElementById('plLogout').addEventListener('click', logout);
+
+  const qs = new URLSearchParams(location.search);
+  const gid = qs.get('id'); const targetId = qs.get('user');
+  if(!gid || !targetId){ location.href='home.html'; return; }
+  const game = await loadGame(gid);
+  if(!game){ showBanner('Game not found.', true); return; }
+  if(!(await isMember(gid, profile.id))){ showBanner('You are not a member of this game.', true); return; }
+
+  document.getElementById('plBack').href = `game.html?id=${gid}`;
+
+  const { data: catches } = await sb.from('catches')
+    .select('id, user_id, weight, length, bait, location, caught_at, status, species(id, name, points, status), catch_photos(url)')
+    .eq('game_id', gid);
+  const cs = catches || [];
+  const scores = computeGameScores(game, cs);
+  const challengeMap = await fetchChallengeMap(cs.map(c=>c.id));
+  const prof = (await fetchProfiles([targetId]))[targetId] || {};
+
+  document.getElementById('plTitle').textContent  = prof.display_name || prof.username || 'Player';
+  document.getElementById('plHandle').textContent = '@'+(prof.username || '?');
+  const av = document.getElementById('plBigAvatar'); if(av && prof.avatar_url) av.src = prof.avatar_url;
+
+  const s = scores.perPlayer[targetId] || { score:0, total:0, species:new Set(), biggest:null };
+  document.getElementById('plScore').textContent   = s.score;
+  document.getElementById('plSpecies').textContent = s.species ? s.species.size : 0;
+  document.getElementById('plTotal').textContent   = s.total;
+  document.getElementById('plBiggest').textContent = s.biggest
+    ? `${s.biggest.weight} ${game.weight_unit}${s.biggest.species?' ('+s.biggest.species+')':''}`
+    : '\u2014';
+
+  await renderPlayerCatches(gid, game, cs.filter(c=>c.user_id===targetId), scores, challengeMap, profile.id);
+}
+
+async function renderPlayerCatches(gid, game, catches, scores, challengeMap, myId){
+  const host = document.getElementById('plCatches'); if(!host) return;
+  host.innerHTML='<div class="muted">Loading\u2026</div>';
+  const sorted = catches.slice().sort((a,b)=> new Date(b.caught_at) - new Date(a.caught_at));
+  if(sorted.length===0){ host.innerHTML='<div class="muted">No catches yet.</div>'; return; }
+  const urlMap = await signedUrls(sorted.map(c=>c.catch_photos?.[0]?.url));
+  host.innerHTML='';
+  const frag=document.createDocumentFragment();
+  sorted.forEach(c=>{
+    const sp = c.species || {};
+    const path = c.catch_photos?.[0]?.url; const url = path ? urlMap[path] : null;
+    const label = catchLabel(c, sp, scores.breakdown[c.id]);
+    const mine = c.user_id === myId;
+    const action = catchAction(gid, c, challengeMap[c.id], mine);
+    const parts=[];
+    if(c.weight != null) parts.push(`${c.weight} ${game.weight_unit}`);
+    if(c.length != null) parts.push(`${c.length} ${game.length_unit}`);
+    if(c.bait)     parts.push(`on ${esc(c.bait)}`);
+    if(c.location) parts.push(`at ${esc(c.location)}`);
+    const meta=parts.join(' \u00b7 ');
+    const row=document.createElement('div'); row.className='ex-row';
+    row.innerHTML=`
+      <div class="ex-left">
+        ${url?`<img class="ex-avatar" style="width:72px;height:72px;" src="${url}" alt="catch"/>`:''}
+        <div>
+          <div><strong>${esc(sp.name||'?')}</strong> ${label}</div>
+          ${meta?`<div class="muted small">${meta}</div>`:''}
+          <div class="muted small">${formatTime(c.caught_at)}</div>
+        </div>
+      </div>
+      <div class="row" style="gap:6px;">${action}</div>`;
+    frag.appendChild(row);
+  });
+  host.appendChild(frag);
+
+  host.onclick = async (e)=>{
+    const btn = e.target.closest('button[data-challenge]'); if(!btn) return;
+    await openChallengeAndGo(gid, btn.getAttribute('data-challenge'));
+  };
+}
+
+// ============================================================
+// Owner settings page
+// ============================================================
+async function initGameSettings(){
+  const profile = await requireProfile(); if(!profile) return;
+  fillTopbar(profile, { nameId:'gsName', userId:'gsUser', avatarId:'gsAvatar' });
+  document.getElementById('gsLogout').addEventListener('click', logout);
+
+  const gid = gameIdFromUrl();
+  if(!gid){ location.href='home.html'; return; }
+  const game = await loadGame(gid);
+  if(!game){ showBanner('Game not found.', true); return; }
+  if(game.owner_id !== profile.id){ location.href=`game.html?id=${gid}`; return; }
+
+  document.getElementById('gsBack').href = `game.html?id=${gid}`;
+  document.getElementById('gsTitle').textContent = game.name + ' \u2014 settings';
+
+  document.getElementById('setFirstCatch').value = game.first_catch_bonus;
+  document.getElementById('setRecordBonus').value = game.record_bonus;
+  document.getElementById('setRecordMargin').value = game.record_margin;
+  document.getElementById('saveBonusBtn').addEventListener('click', ()=>saveBonusSettings(gid));
+
+  document.getElementById('setWeightRequired').checked = game.weight_required;
+  document.getElementById('setWeightUnit').value = game.weight_unit;
+  document.getElementById('setLengthRequired').checked = game.length_required;
+  document.getElementById('setLengthUnit').value = game.length_unit;
+  document.getElementById('saveFieldsBtn').addEventListener('click', ()=>saveCatchFields(gid));
+
+  document.getElementById('setShowSpecies').checked = game.show_species_count;
+  document.getElementById('setShowTotal').checked = game.show_total_catches;
+  document.getElementById('setShowBiggest').checked = game.show_biggest_fish;
+  document.getElementById('saveLeaderboardBtn').addEventListener('click', ()=>saveLeaderboardSettings(gid));
+
+  document.getElementById('addSpeciesBtn').addEventListener('click', ()=>addSpecies(gid));
+
+  await renderSpeciesEditor(gid);
+  await renderPendingSpecies(gid);
+  await renderValuationRequests(gid);
+  await renderReassignCatches(gid, game);
+
+  // tabs + pending-decisions badge
+  const pending = await countPendingDecisions(gid);
+  applyAssignBadge(pending);
+  setupSettingsTabs(pending);
+}
+
+// pending decisions = pending species (suggestions + appealed) + open valuation requests
+async function countPendingDecisions(gid){
+  const [sp, vr] = await Promise.all([
+    sb.from('species').select('id', { count:'exact', head:true }).eq('game_id', gid).eq('status','pending'),
+    sb.from('species_requests').select('id', { count:'exact', head:true }).eq('game_id', gid).eq('status','pending')
+  ]);
+  return (sp.count || 0) + (vr.count || 0);
+}
+
+function applyAssignBadge(n){
+  const badge = document.getElementById('assignBadge');
+  if(!badge) return;
+  if(n > 0){ badge.textContent = n; badge.style.display=''; }
+  else { badge.style.display='none'; }
+  const empty = document.getElementById('assignEmpty');
+  if(empty) empty.style.display = n > 0 ? 'none' : '';
+}
+
+function showSettingsTab(name){
+  document.querySelectorAll('.tab').forEach(t=> t.classList.toggle('active', t.getAttribute('data-tab')===name));
+  document.querySelectorAll('.tab-panel').forEach(p=> p.classList.toggle('active', p.id === 'panel-'+name));
+}
+
+function setupSettingsTabs(pending){
+  document.querySelectorAll('.tab').forEach(t=>{
+    t.addEventListener('click', ()=> showSettingsTab(t.getAttribute('data-tab')));
+  });
+  // default: Catch Assignment if there are decisions waiting, else Game Settings
+  showSettingsTab(pending > 0 ? 'assign' : 'game');
+}
+
+// Owner reassigns a catch's species (fix mislabels). Rejected-species catches
+// float to the top since those are the ones most likely to need fixing.
+async function renderReassignCatches(gid, game){
+  const host = document.getElementById('reassignList'); if(!host) return;
+  host.innerHTML='<div class="muted">Loading\u2026</div>';
+  const [{ data: catches }, { data: active }] = await Promise.all([
+    sb.from('catches').select('id, user_id, weight, length, caught_at, species_id, species(name, status), catch_photos(url)').eq('game_id', gid),
+    sb.from('species').select('id, name').eq('game_id', gid).eq('status','active').order('name')
+  ]);
+  const cs = catches || [];
+  if(cs.length===0){ host.innerHTML='<div class="muted">No catches yet.</div>'; return; }
+  const nameMap = await fetchUsernames(cs.map(c=>c.user_id));
+  const urlMap = await signedUrls(cs.map(c=>c.catch_photos?.[0]?.url));
+  const opts = (active||[]).map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');
+
+  const rank = c => (c.species?.status==='rejected' ? 0 : 1);
+  cs.sort((a,b)=> rank(a)-rank(b) || (new Date(b.caught_at) - new Date(a.caught_at)));
+
+  // angler filter dropdown (distinct anglers who have catches)
+  const anglerIds = [...new Set(cs.map(c=>c.user_id))]
+    .sort((a,b)=> (nameMap[a]||'').localeCompare(nameMap[b]||''));
+  const anglerOpts = '<option value="">All anglers</option>'
+    + anglerIds.map(uid=>`<option value="${uid}">@${esc(nameMap[uid]||'?')}</option>`).join('');
+
+  const renderRows = (filterUser)=>{
+    const listHost = document.getElementById('reassignRows');
+    listHost.innerHTML='';
+    const frag=document.createDocumentFragment();
+    cs.filter(c=> !filterUser || c.user_id===filterUser).forEach(c=>{
+      const sp = c.species || {};
+      const rej = sp.status==='rejected';
+      const curName = esc(sp.name || '?');
+      const path = c.catch_photos?.[0]?.url; const url = path ? urlMap[path] : null;
+      const parts=[];
+      if(c.weight != null) parts.push(`${c.weight} ${game.weight_unit}`);
+      if(c.length != null) parts.push(`${c.length} ${game.length_unit}`);
+      const meta = parts.join(' \u00b7 ');
+      const row=document.createElement('div'); row.className='ex-row';
+      row.innerHTML=`
+        <div class="ex-left" style="flex:1;">
+          ${url?`<img class="ex-avatar" style="width:64px;height:64px;" src="${url}" alt="catch"/>`:''}
+          <div>
+            <div><strong>${curName}</strong> ${rej?'<span class="muted">(rejected)</span>':''}</div>
+            <div class="muted small">@${esc(nameMap[c.user_id]||'?')}${meta?' \u00b7 '+meta:''}</div>
+            <div class="muted small">${formatTime(c.caught_at)}</div>
+          </div>
+        </div>
+        <div class="row" style="gap:8px;">
+          <select data-reassign="${c.id}"><option value="">reassign to\u2026</option>${opts}</select>
+          <button class="btn" data-savereassign="${c.id}">Save</button>
+        </div>`;
+      frag.appendChild(row);
+    });
+    if(!frag.childNodes.length){ listHost.innerHTML='<div class="muted">No catches for this angler.</div>'; }
+    else listHost.appendChild(frag);
+  };
+
+  host.innerHTML = `
+    <div style="margin-bottom:10px; max-width:280px;">
+      <select id="reassignAngler">${anglerOpts}</select>
+    </div>
+    <div id="reassignRows" class="stack"></div>`;
+  renderRows('');
+  document.getElementById('reassignAngler').addEventListener('change', (e)=> renderRows(e.target.value));
+
+  host.onclick = async (e)=>{
+    const btn = e.target.closest('button[data-savereassign]'); if(!btn) return;
+    const cid = btn.getAttribute('data-savereassign');
+    const select = host.querySelector(`select[data-reassign="${cid}"]`);
+    const newSid = select.value;
+    if(!newSid) return showBanner('Pick a species to reassign to.', true);
+    const { error } = await sb.from('catches').update({ species_id:newSid }).eq('id', cid);
+    if(error) return showBanner('Could not reassign: '+error.message, true);
+    showBanner('Catch reassigned.');
+    await renderReassignCatches(gid, game);
+  };
+}
+
+async function saveBonusSettings(gid){
+  const fc = intVal('setFirstCatch', 0);
+  const rb = intVal('setRecordBonus', 0);
+  const rm = floatVal('setRecordMargin', 0);
+  const { error } = await sb.from('games')
+    .update({ first_catch_bonus:fc, record_bonus:rb, record_margin:rm }).eq('id', gid);
+  if(error) return showBanner('Could not save settings: '+error.message, true);
+  showBanner('Bonus settings saved.');
+}
+
+async function saveCatchFields(gid){
+  const update = {
+    weight_required: document.getElementById('setWeightRequired').checked,
+    weight_unit:     document.getElementById('setWeightUnit').value,
+    length_required: document.getElementById('setLengthRequired').checked,
+    length_unit:     document.getElementById('setLengthUnit').value
+  };
+  const { error } = await sb.from('games').update(update).eq('id', gid);
+  if(error) return showBanner('Could not save catch fields: '+error.message, true);
+  showBanner('Catch field settings saved.');
+}
+
+async function saveLeaderboardSettings(gid){
+  const update = {
+    show_species_count: document.getElementById('setShowSpecies').checked,
+    show_total_catches: document.getElementById('setShowTotal').checked,
+    show_biggest_fish:  document.getElementById('setShowBiggest').checked
+  };
+  const { error } = await sb.from('games').update(update).eq('id', gid);
+  if(error) return showBanner('Could not save leaderboard settings: '+error.message, true);
+  showBanner('Leaderboard settings saved.');
+}
+
+async function addSpecies(gid){
+  const name = txt('newSpeciesName');
+  const points = intVal('newSpeciesPoints', 0);
+  if(!name) return showBanner('Enter a species name.', true);
+  const { error } = await sb.from('species').insert({ game_id:gid, name, points, status:'active' });
+  if(error){
+    if(error.code==='23505') return showBanner('A species with that name already exists in this game.', true);
+    return showBanner('Could not add species: '+error.message, true);
+  }
+  document.getElementById('newSpeciesName').value='';
+  document.getElementById('newSpeciesPoints').value='0';
+  showBanner('Added '+name+'.');
+  await renderSpeciesEditor(gid);
+}
+
+async function renderSpeciesEditor(gid){
+  const host = document.getElementById('speciesEditor'); if(!host) return;
+  host.innerHTML='';
+  const { data: species, error } = await sb.from('species')
+    .select('id, name, points, status').eq('game_id', gid).in('status', ['active','retired'])
+    .order('status').order('name');
+  if(error){ showBanner('Could not load species: '+error.message, true); return; }
+  if(!species || species.length===0){
+    host.innerHTML='<div class="muted">No species yet. Add one above.</div>'; return;
+  }
+  const frag=document.createDocumentFragment();
+  species.forEach(s=>{
+    const retired = s.status==='retired';
+    const row=document.createElement('div'); row.className='ex-row';
+    row.innerHTML = `
+      <div class="ex-left" style="flex:1; align-items:center;">
+        <strong>${esc(s.name)}</strong>
+        ${retired?'<span class="muted">(retired)</span>':''}
+      </div>
+      <div class="row" style="gap:8px;">
+        <input type="number" step="1" value="${s.points}" data-points="${s.id}" style="width:90px;" ${retired?'disabled':''}/>
+        ${retired
+          ? `<button class="btn btn-ghost" data-unretire="${s.id}">Un-retire</button>`
+          : `<button class="btn" data-save="${s.id}">Save</button>
+             <button class="btn btn-danger" data-retire="${s.id}">Retire</button>`}
+      </div>`;
+    frag.appendChild(row);
+  });
+  host.appendChild(frag);
+
+  host.onclick = async (e)=>{
+    const save = e.target.closest('button[data-save]');
+    const retire = e.target.closest('button[data-retire]');
+    const unretire = e.target.closest('button[data-unretire]');
+    if(save){
+      const id = save.getAttribute('data-save');
+      const inp = host.querySelector(`input[data-points="${id}"]`);
+      const pts = parseInt(inp.value, 10);
+      if(!Number.isFinite(pts)) return showBanner('Points must be a number.', true);
+      const { error } = await sb.from('species').update({ points:pts }).eq('id', id);
+      if(error) return showBanner('Could not save: '+error.message, true);
+      showBanner('Saved.');
+    } else if(retire){
+      const id = retire.getAttribute('data-retire');
+      if(!confirm('Retire this species? It stops being selectable and counts as 0 points. Existing catches stay.')) return;
+      const { error } = await sb.from('species').update({ status:'retired', points:0 }).eq('id', id);
+      if(error) return showBanner('Could not retire: '+error.message, true);
+      await renderSpeciesEditor(gid);
+    } else if(unretire){
+      const id = unretire.getAttribute('data-unretire');
+      const { error } = await sb.from('species').update({ status:'active' }).eq('id', id);
+      if(error) return showBanner('Could not un-retire: '+error.message, true);
+      await renderSpeciesEditor(gid);
+    }
+  };
+}
+
+async function renderPendingSpecies(gid){
+  const host = document.getElementById('pendingSpecies'); if(!host) return;
+  host.innerHTML='';
+  const section = document.getElementById('pendingSpeciesSection');
+  const { data, error } = await sb.from('species')
+    .select('id, name, suggested_by').eq('game_id', gid).eq('status','pending').order('created_at');
+  if(error){ return; }
+  if(!data || data.length===0){ if(section) section.style.display='none'; return; }
+  if(section) section.style.display='';
+
+  const nameMap = await fetchUsernames(data.map(d=>d.suggested_by));
+  const frag=document.createDocumentFragment();
+  data.forEach(s=>{
+    const row=document.createElement('div'); row.className='ex-row';
+    row.innerHTML=`
+      <div class="ex-left" style="flex:1; align-items:center;">
+        <strong>${esc(s.name)}</strong>
+        <span class="muted">suggested by @${esc(nameMap[s.suggested_by] || '?')}</span>
+      </div>
+      <div class="row" style="gap:8px;">
+        <input type="number" step="1" value="0" data-pending-points="${s.id}" style="width:90px;"/>
+        <button class="btn" data-approve-species="${s.id}">Approve</button>
+        <button class="btn btn-danger" data-reject-species="${s.id}">Reject</button>
+      </div>`;
+    frag.appendChild(row);
+  });
+  host.appendChild(frag);
+
+  host.onclick = async (e)=>{
+    const ap = e.target.closest('button[data-approve-species]');
+    const rj = e.target.closest('button[data-reject-species]');
+    if(ap){
+      const id = ap.getAttribute('data-approve-species');
+      const inp = host.querySelector(`input[data-pending-points="${id}"]`);
+      const pts = parseInt(inp.value, 10);
+      if(!Number.isFinite(pts)) return showBanner('Points must be a number.', true);
+      const { error } = await sb.from('species').update({ points:pts, status:'active' }).eq('id', id);
+      if(error) return showBanner('Could not approve: '+error.message, true);
+      showBanner('Species approved.');
+      await renderPendingSpecies(gid); await renderSpeciesEditor(gid);
+    } else if(rj){
+      const id = rj.getAttribute('data-reject-species');
+      const { error } = await sb.from('species').update({ status:'rejected' }).eq('id', id);
+      if(error) return showBanner('Could not reject: '+error.message, true);
+      await renderPendingSpecies(gid);
+    }
+  };
+}
+
+async function renderValuationRequests(gid){
+  const host = document.getElementById('valuationRequests'); if(!host) return;
+  host.innerHTML='';
+  const section = document.getElementById('valuationSection');
+  const { data, error } = await sb.from('species_requests')
+    .select('id, requested_by, species_id, species(name, points)')
+    .eq('game_id', gid).eq('status','pending').order('created_at');
+  if(error){ return; }
+  if(!data || data.length===0){ if(section) section.style.display='none'; return; }
+  if(section) section.style.display='';
+
+  const nameMap = await fetchUsernames(data.map(d=>d.requested_by));
+  const frag=document.createDocumentFragment();
+  data.forEach(r=>{
+    const cur = r.species?.points ?? 0;
+    const row=document.createElement('div'); row.className='ex-row';
+    row.innerHTML=`
+      <div class="ex-left" style="flex:1; align-items:center;">
+        <strong>${esc(r.species?.name || '?')}</strong>
+        <span class="muted">currently ${cur} pts \u00b7 requested by @${esc(nameMap[r.requested_by] || '?')}</span>
+      </div>
+      <div class="row" style="gap:8px;">
+        <input type="number" step="1" value="${cur}" data-req-points="${r.id}" style="width:90px;"/>
+        <button class="btn" data-approve-req="${r.id}" data-species="${r.species_id}">Approve</button>
+        <button class="btn btn-danger" data-deny-req="${r.id}">Deny</button>
+      </div>`;
+    frag.appendChild(row);
+  });
+  host.appendChild(frag);
+
+  host.onclick = async (e)=>{
+    const ap = e.target.closest('button[data-approve-req]');
+    const dn = e.target.closest('button[data-deny-req]');
+    if(ap){
+      const reqId = ap.getAttribute('data-approve-req');
+      const sid = ap.getAttribute('data-species');
+      const inp = host.querySelector(`input[data-req-points="${reqId}"]`);
+      const pts = parseInt(inp.value, 10);
+      if(!Number.isFinite(pts)) return showBanner('Points must be a number.', true);
+      const u1 = await sb.from('species').update({ points:pts, status:'active' }).eq('id', sid);
+      if(u1.error) return showBanner('Could not set points: '+u1.error.message, true);
+      const u2 = await sb.from('species_requests')
+        .update({ status:'approved', resolved_at:new Date().toISOString() })
+        .eq('species_id', sid).eq('status','pending');
+      if(u2.error) return showBanner('Points set, but could not close requests: '+u2.error.message, true);
+      showBanner('Approved and valued.');
+      await renderValuationRequests(gid); await renderSpeciesEditor(gid);
+    } else if(dn){
+      const reqId = dn.getAttribute('data-deny-req');
+      const { error } = await sb.from('species_requests')
+        .update({ status:'denied', resolved_at:new Date().toISOString() }).eq('id', reqId);
+      if(error) return showBanner('Could not deny: '+error.message, true);
+      await renderValuationRequests(gid);
+    }
+  };
+}
+
+// ============================================================
+// Catch submission
+// ============================================================
+async function initCatchSubmit(){
+  const profile = await requireProfile(); if(!profile) return;
+  fillTopbar(profile, { nameId:'csName', userId:'csUser', avatarId:'csAvatar' });
+  document.getElementById('csLogout').addEventListener('click', logout);
+
+  const gid = gameIdFromUrl();
+  if(!gid){ location.href='home.html'; return; }
+  const game = await loadGame(gid);
+  if(!game){ showBanner('Game not found.', true); return; }
+  if(!(await isMember(gid, profile.id))){ showBanner('You are not a member of this game.', true); return; }
+
+  document.getElementById('csBack').href = `game.html?id=${gid}`;
+  document.getElementById('csTitle').textContent = 'Submit a catch \u2014 ' + game.name;
+
+  const wLabel = document.getElementById('weightLabel');
+  const lLabel = document.getElementById('lengthLabel');
+  if(wLabel) wLabel.textContent = `Weight (${game.weight_unit})${game.weight_required?' *':''}`;
+  if(lLabel) lLabel.textContent = `Length (${game.length_unit})${game.length_required?' *':''}`;
+
+  const sel = document.getElementById('speciesSelect');
+  const { data: species } = await sb.from('species')
+    .select('id, name').eq('game_id', gid).eq('status','active').order('name');
+  sel.innerHTML = '<option value="">Select a species\u2026</option>'
+    + (species||[]).map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('')
+    + '<option value="__other__">Other (type a new one)\u2026</option>';
+
+  const otherWrap = document.getElementById('otherWrap');
+  sel.addEventListener('change', ()=>{ otherWrap.style.display = sel.value==='__other__' ? '' : 'none'; });
+
+  document.getElementById('catchForm').addEventListener('submit', (e)=>handleCatchSubmit(e, gid, game, profile.id));
+}
+
+async function resolveSpeciesId(gid, sel, otherName, myId){
+  if(sel !== '__other__') return { id: sel };
+  const name = (otherName||'').trim();
+  if(!name) return { error: 'Type the species name.' };
+
+  const { data: existing } = await sb.from('species')
+    .select('id, status').eq('game_id', gid).ilike('name', name).maybeSingle();
+  if(existing){
+    if(existing.status==='active' || existing.status==='pending') return { id: existing.id, pending: existing.status==='pending' };
+    return { error: `"${name}" was ${existing.status} by the owner and can't be used.` };
+  }
+
+  const { data: created, error } = await sb.from('species')
+    .insert({ game_id: gid, name, points: 0, status: 'pending', suggested_by: myId })
+    .select('id').single();
+  if(error){
+    if(error.code==='23505'){
+      const { data: again } = await sb.from('species').select('id, status').eq('game_id', gid).ilike('name', name).maybeSingle();
+      if(again && (again.status==='active'||again.status==='pending')) return { id: again.id, pending: again.status==='pending' };
+      return { error: 'That species name is not available.' };
+    }
+    return { error: error.message };
+  }
+  return { id: created.id, pending: true };
+}
+
+async function handleCatchSubmit(e, gid, game, myId){
+  e.preventDefault();
+  const error=(m)=>showBanner(m, true);
+  const sel = document.getElementById('speciesSelect').value;
+  const otherName = document.getElementById('otherName').value;
+  if(!sel) return error('Pick a species.');
+
+  const weightStr = document.getElementById('weight').value.trim();
+  const lengthStr = document.getElementById('length').value.trim();
+  const bait = document.getElementById('bait').value.trim();
+  const locationVal = document.getElementById('location').value.trim();
+  const file = document.getElementById('photo').files[0];
+
+  if(game.weight_required && !weightStr) return error(`Weight (${game.weight_unit}) is required.`);
+  if(game.length_required && !lengthStr) return error(`Length (${game.length_unit}) is required.`);
+  if(!file) return error('A photo is required.');
+
+  const weight = weightStr ? parseFloat(weightStr) : null;
+  const length = lengthStr ? parseFloat(lengthStr) : null;
+  if(weightStr && !Number.isFinite(weight)) return error('Weight must be a number.');
+  if(lengthStr && !Number.isFinite(length)) return error('Length must be a number.');
+
+  const submitBtn = document.getElementById('catchSubmitBtn');
+  submitBtn.disabled = true;
+
+  const r = await resolveSpeciesId(gid, sel, otherName, myId);
+  if(r.error){ submitBtn.disabled=false; return error(r.error); }
+
+  const { data: created, error: insErr } = await sb.from('catches').insert({
+    game_id: gid, user_id: myId, species_id: r.id,
+    weight, length, bait: bait||null, location: locationVal||null, status:'approved'
+  }).select('id').single();
+  if(insErr){ submitBtn.disabled=false; return error('Could not save catch: '+insErr.message); }
+
+  const ext = (file.name.split('.').pop()||'jpg').toLowerCase().replace(/[^a-z0-9]/g,'') || 'jpg';
+  const path = `${gid}/${created.id}/${crypto.randomUUID()}.${ext}`;
+  const up = await sb.storage.from('catch-photos').upload(path, file, { contentType: file.type || 'image/jpeg' });
+  if(up.error){
+    await sb.from('catches').delete().eq('id', created.id);
+    submitBtn.disabled=false;
+    return error('Photo upload failed: '+up.error.message);
+  }
+  const photoRow = await sb.from('catch_photos').insert({ catch_id: created.id, url: path, uploaded_by: myId });
+  if(photoRow.error){
+    await sb.storage.from('catch-photos').remove([path]);
+    await sb.from('catches').delete().eq('id', created.id);
+    submitBtn.disabled=false;
+    return error('Could not record photo: '+photoRow.error.message);
+  }
+
+  location.href = `my-catches.html?id=${gid}${r.pending?'&pending=1':''}`;
+}
+
+// ============================================================
+// Your catches
+// ============================================================
+async function initMyCatches(){
+  const profile = await requireProfile(); if(!profile) return;
+  fillTopbar(profile, { nameId:'mcName', userId:'mcUser', avatarId:'mcAvatar' });
+  document.getElementById('mcLogout').addEventListener('click', logout);
+
+  const gid = gameIdFromUrl();
+  if(!gid){ location.href='home.html'; return; }
+  const game = await loadGame(gid);
+  if(!game){ showBanner('Game not found.', true); return; }
+  if(!(await isMember(gid, profile.id))){ showBanner('You are not a member of this game.', true); return; }
+
+  document.getElementById('mcBack').href = `game.html?id=${gid}`;
+  document.getElementById('mcSubmit').href = `catch-submit.html?id=${gid}`;
+  document.getElementById('mcTitle').textContent = 'Your catches \u2014 ' + game.name;
+
+  const qs=new URLSearchParams(location.search);
+  if(qs.get('pending')==='1'){
+    showBanner('Catch submitted. The species is awaiting pricing by the owner; it will count once priced.');
+  }
+
+  await renderMyCatches(gid, profile.id, game);
+}
+
+async function renderMyCatches(gid, myId, game){
+  const host = document.getElementById('myCatches'); if(!host) return;
+  host.innerHTML = '<div class="muted">Loading\u2026</div>';
+
+  // bonuses depend on all anglers' catches, so compute over the whole game,
+  // then display just this user's.
+  const { data: allCatches, error } = await sb.from('catches')
+    .select('id, user_id, weight, length, bait, location, caught_at, status, species(id, name, points, status), catch_photos(url)')
+    .eq('game_id', gid);
+  if(error){ host.innerHTML=''; showBanner('Could not load catches: '+error.message, true); return; }
+  const scores = computeGameScores(game, allCatches||[]);
+  const catches = (allCatches||[]).filter(c=>c.user_id===myId)
+    .sort((a,b)=> new Date(b.caught_at) - new Date(a.caught_at));
+  if(catches.length===0){ host.innerHTML='<div class="muted">No catches yet. Submit one!</div>'; return; }
+
+  const challengeMap = await fetchChallengeMap(catches.map(c=>c.id));
+
+  const { data: myReqs } = await sb.from('species_requests')
+    .select('species_id, status').eq('game_id', gid).eq('requested_by', myId);
+  const reqStatus = {};
+  (myReqs||[]).forEach(r=>{ reqStatus[r.species_id]=r.status; });
+
+  const { data: myAppeals } = await sb.from('species_appeals')
+    .select('species_id').eq('game_id', gid).eq('appealed_by', myId);
+  const appealed = new Set((myAppeals||[]).map(a=>a.species_id));
+
+  host.innerHTML='';
+  for(const c of catches){
+    const sp = c.species || {};
+    const photoPath = c.catch_photos?.[0]?.url || null;
+    const url = photoPath ? await signedUrl(photoPath) : null;
+
+    const pricing = catchLabel(c, sp, scores.breakdown[c.id]);
+
+    let valuationCtl = '';
+    if(sp.status==='active' && sp.points===0 && c.status!=='rejected'){
+      const st = reqStatus[sp.id];
+      if(!st)                 valuationCtl = `<button class="btn btn-ghost" data-request="${sp.id}">Ask owner to value this fish</button>`;
+      else if(st==='pending') valuationCtl = '<span class="muted">valuation requested</span>';
+      else if(st==='denied')  valuationCtl = '<span class="muted">valuation denied</span>';
+    }
+    let appealCtl = '';
+    if(sp.status==='rejected'){
+      appealCtl = appealed.has(sp.id)
+        ? '<span class="muted">appeal sent</span>'
+        : `<button class="btn btn-ghost" data-appeal="${sp.id}">Appeal (once)</button>`;
+    }
+    // a View link is always useful (photos, vote state); it's your own catch so no Challenge button
+    const viewLink = `<a class="btn btn-ghost" href="catch.html?id=${gid}&catch=${c.id}">View</a>`;
+    const ctl = [viewLink, valuationCtl, appealCtl].filter(Boolean).join(' ');
+
+    const parts = [];
+    if(c.weight != null) parts.push(`${c.weight} ${game.weight_unit}`);
+    if(c.length != null) parts.push(`${c.length} ${game.length_unit}`);
+    if(c.bait)     parts.push(`on ${esc(c.bait)}`);
+    if(c.location) parts.push(`at ${esc(c.location)}`);
+    const meta = parts.join(' \u00b7 ');
+
+    const row=document.createElement('div'); row.className='ex-row';
+    row.innerHTML = `
+      <div class="ex-left">
+        ${url?`<img class="ex-avatar" style="width:72px;height:72px;" src="${url}" alt="catch photo"/>`:''}
+        <div>
+          <div><strong>${esc(sp.name||'?')}</strong> ${pricing}</div>
+          ${meta?`<div class="muted small">${meta}</div>`:''}
+          <div class="muted small">${formatTime(c.caught_at)}</div>
+          ${ctl?`<div style="margin-top:6px;">${ctl}</div>`:''}
+        </div>
+      </div>`;
+    host.appendChild(row);
+  }
+
+  host.onclick = async (e)=>{
+    const reqBtn = e.target.closest('button[data-request]');
+    const appealBtn = e.target.closest('button[data-appeal]');
+    if(reqBtn){
+      const sid = reqBtn.getAttribute('data-request');
+      const { error } = await sb.from('species_requests')
+        .insert({ species_id: sid, game_id: gid, requested_by: myId, status:'pending' });
+      if(error){
+        if(error.code==='23505') return showBanner('You already requested this one.', true);
+        return showBanner('Could not send request: '+error.message, true);
+      }
+      showBanner('Request sent to the owner.');
+      await renderMyCatches(gid, myId, game);
+    } else if(appealBtn){
+      const sid = appealBtn.getAttribute('data-appeal');
+      const ins = await sb.from('species_appeals')
+        .insert({ species_id: sid, game_id: gid, appealed_by: myId });
+      if(ins.error){
+        if(ins.error.code==='23505') return showBanner('You already appealed this one.', true);
+        return showBanner('Could not appeal: '+ins.error.message, true);
+      }
+      // flip the rejected species back to pending (no-op if someone already did)
+      await sb.from('species').update({ status:'pending' }).eq('id', sid).eq('status','rejected');
+      showBanner('Appeal sent. The owner will review it again.');
+      await renderMyCatches(gid, myId, game);
+    }
+  };
+}
+
+// ============================================================
+// Catch detail page (challenge / vote / defend)
+// ============================================================
+async function initCatchDetail(){
+  const profile = await requireProfile(); if(!profile) return;
+  fillTopbar(profile, { nameId:'cdName', userId:'cdUser', avatarId:'cdAvatar' });
+  document.getElementById('cdLogout').addEventListener('click', logout);
+
+  const qs=new URLSearchParams(location.search);
+  const gid=qs.get('id'); const catchId=qs.get('catch');
+  if(!gid || !catchId){ location.href='home.html'; return; }
+  const game = await loadGame(gid);
+  if(!game){ showBanner('Game not found.', true); return; }
+  if(!(await isMember(gid, profile.id))){ showBanner('You are not a member of this game.', true); return; }
+
+  document.getElementById('cdBack').href = `game.html?id=${gid}`;
+  await renderCatchDetail(gid, game, catchId, profile.id);
+}
+
+async function renderCatchDetail(gid, game, catchId, myId){
+  const host=document.getElementById('catchDetail'); if(!host) return;
+  host.innerHTML='<div class="muted">Loading\u2026</div>';
+
+  const [{ data: c, error }, { data: allCatches }, { data: mem }] = await Promise.all([
+    sb.from('catches').select('id, user_id, weight, length, bait, location, caught_at, status, species(id, name, points, status), catch_photos(id, url)').eq('id', catchId).single(),
+    sb.from('catches').select('id, user_id, weight, caught_at, status, species(id, status, points)').eq('game_id', gid),
+    sb.from('game_members').select('user_id').eq('game_id', gid)
+  ]);
+  if(error || !c){ host.innerHTML=''; showBanner('Catch not found.', true); return; }
+  const sp = c.species || {};
+  const memberCount = (mem||[]).length;
+  const isOwner = game.owner_id === myId;
+  const isSubmitter = c.user_id === myId;
+
+  const { data: chs } = await sb.from('challenges')
+    .select('id, status, result, resolved_by, opened_by, opened_at')
+    .eq('catch_id', catchId).order('opened_at', { ascending:false }).limit(1);
+  const ch = (chs||[])[0] || null;
+
+  const scores = computeGameScores(game, allCatches||[]);
+
+  const photos = c.catch_photos || [];
+  const urlMap = await signedUrls(photos.map(p=>p.url));
+  const photosHtml = photos.map(p=>{
+    const u=urlMap[p.url];
+    return u?`<img src="${u}" alt="catch" style="width:100%;max-width:320px;border-radius:12px;margin:6px 0;">`:'';
+  }).join('');
+
+  const angler = (await fetchProfiles([c.user_id]))[c.user_id] || {};
+
+  const parts=[];
+  if(c.weight!=null) parts.push(`${c.weight} ${game.weight_unit}`);
+  if(c.length!=null) parts.push(`${c.length} ${game.length_unit}`);
+  if(c.bait) parts.push(`on ${esc(c.bait)}`);
+  if(c.location) parts.push(`at ${esc(c.location)}`);
+  const meta=parts.join(' \u00b7 ');
+
+  let challengeHtml='';
+  if(!ch){
+    if(c.status==='approved' && !isSubmitter){
+      challengeHtml = `<button class="btn btn-danger" id="cdOpenChallenge">Challenge this catch</button>
+        <p class="small">Opens a vote. Everyone votes keep or remove; a catch can be challenged only once.</p>`;
+    } else {
+      challengeHtml = '<p class="muted">No challenge on this catch.</p>';
+    }
+  } else if(ch.status==='open'){
+    const { data: votes } = await sb.from('challenge_votes').select('user_id, vote').eq('challenge_id', ch.id);
+    const vs = votes||[];
+    const keep = vs.filter(v=>v.vote==='keep').length;
+    const remove = vs.filter(v=>v.vote==='remove').length;
+    const myVote = (vs.find(v=>v.user_id===myId)||{}).vote || null;
+    challengeHtml = `
+      <div class="section">
+        <h2 style="margin-top:0;">Challenge open</h2>
+        <p>Keep ${keep} \u00b7 Remove ${remove} \u00b7 ${vs.length} of ${memberCount} voted</p>
+        <p class="small">Your vote: ${myVote?`<strong>${esc(myVote)}</strong>`:'not yet'}</p>
+        <div class="row" style="gap:8px;">
+          <button class="btn ${myVote==='keep'?'btn-success':''}" data-vote="keep">Keep</button>
+          <button class="btn ${myVote==='remove'?'btn-danger':''}" data-vote="remove">Remove</button>
+        </div>
+        ${isOwner?`<div style="margin-top:12px;"><p class="small">Owner decision (breaks ties or closes early) &mdash; currently <strong>${keep} keep</strong> vs <strong>${remove} remove</strong>:</p>
+          <div class="row" style="gap:8px;">
+            <button class="btn btn-success" data-owner="keep">Decide: keep</button>
+            <button class="btn btn-danger" data-owner="remove">Decide: remove</button>
+          </div></div>`:''}
+        ${isSubmitter?`<div style="margin-top:12px;">
+          <label for="defendPhoto">Add a photo to defend this catch</label>
+          <input id="defendPhoto" type="file" accept="image/*"/>
+          <button class="btn" id="cdDefendBtn" style="margin-top:8px;">Add photo</button>
+        </div>`:''}
+      </div>`;
+  } else {
+    const kept = ch.result==='keep';
+    challengeHtml = `<div class="section">
+      <h2 style="margin-top:0;">Challenge resolved</h2>
+      <p>${kept?'Kept':'Removed'} ${ch.resolved_by==='owner'?'(owner decision)':'(by vote)'}.</p>
+    </div>`;
+  }
+
+  host.innerHTML=`
+    <div><strong style="font-size:1.2rem;">${esc(sp.name||'?')}</strong> ${catchLabel(c, sp, scores.breakdown[c.id])}</div>
+    <div class="muted small" style="margin:4px 0;">by @${esc(angler.username||'?')}${meta?' \u00b7 '+meta:''} \u00b7 ${formatTime(c.caught_at)}</div>
+    ${photosHtml}
+    <div style="margin-top:12px;">${challengeHtml}</div>`;
+
+  const openBtn=document.getElementById('cdOpenChallenge');
+  if(openBtn) openBtn.addEventListener('click', ()=> openChallengeAndGo(gid, catchId));
+
+  host.querySelectorAll('button[data-vote]').forEach(b=> b.addEventListener('click', async ()=>{
+    const { error } = await sb.rpc('cast_challenge_vote', { p_challenge: ch.id, p_vote: b.getAttribute('data-vote') });
+    if(error) return showBanner(error.message||'Could not vote.', true);
+    showBanner('Vote recorded.');
+    await renderCatchDetail(gid, game, catchId, myId);
+  }));
+  host.querySelectorAll('button[data-owner]').forEach(b=> b.addEventListener('click', async ()=>{
+    const { error } = await sb.rpc('owner_close_challenge', { p_challenge: ch.id, p_result: b.getAttribute('data-owner') });
+    if(error) return showBanner(error.message||'Could not close.', true);
+    showBanner('Challenge resolved.');
+    await renderCatchDetail(gid, game, catchId, myId);
+  }));
+  const defendBtn=document.getElementById('cdDefendBtn');
+  if(defendBtn) defendBtn.addEventListener('click', async ()=>{
+    const file=document.getElementById('defendPhoto').files[0];
+    if(!file) return showBanner('Choose a photo first.', true);
+    defendBtn.disabled=true;
+    const ext=(file.name.split('.').pop()||'jpg').toLowerCase().replace(/[^a-z0-9]/g,'')||'jpg';
+    const path=`${gid}/${catchId}/${crypto.randomUUID()}.${ext}`;
+    const up=await sb.storage.from('catch-photos').upload(path, file, { contentType:file.type||'image/jpeg' });
+    if(up.error){ defendBtn.disabled=false; return showBanner('Upload failed: '+up.error.message, true); }
+    const row=await sb.from('catch_photos').insert({ catch_id:catchId, url:path, uploaded_by:myId });
+    if(row.error){ await sb.storage.from('catch-photos').remove([path]); defendBtn.disabled=false; return showBanner('Could not save photo: '+row.error.message, true); }
+    showBanner('Photo added.');
+    await renderCatchDetail(gid, game, catchId, myId);
+  });
+}
+
+window.GamePages = {
+  initGameView,
+  initGameSettings,
+  initCatchSubmit,
+  initMyCatches,
+  initPlayer,
+  initCatchDetail
+};

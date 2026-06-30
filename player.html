@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Player</title>
+  <link rel="icon" href="data:;base64,=" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <img id="plAvatar" class="topbar-avatar" alt="Your avatar"/>
+      <div class="topbar-user">
+        <div id="plName" class="topbar-name">Hi!</div>
+        <div id="plUser" class="topbar-username">@user</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a id="plBack" class="btn btn-ghost" href="#">Back to Game</a>
+      <a class="btn btn-ghost" href="home.html">Home</a>
+      <button id="plLogout" class="btn btn-ghost">Log out</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="card">
+      <div id="banner" class="banner" style="display:none;"></div>
+
+      <div class="header">
+        <img id="plBigAvatar" class="avatarPreview" alt="" style="width:72px;height:72px;border-radius:50%;"/>
+        <div>
+          <h1 id="plTitle" style="margin:0;">Player</h1>
+          <p class="muted" id="plHandle" style="margin:0;">@user</p>
+        </div>
+      </div>
+
+      <div class="stats" style="margin:14px 0;">
+        <div class="pill"><span class="pill-label">Score</span><span id="plScore" class="pill-value">0</span></div>
+        <div class="pill"><span class="pill-label">Species</span><span id="plSpecies" class="pill-value">0</span></div>
+        <div class="pill"><span class="pill-label">Catches</span><span id="plTotal" class="pill-value">0</span></div>
+        <div class="pill"><span class="pill-label">Biggest</span><span id="plBiggest" class="pill-value">&mdash;</span></div>
+      </div>
+
+      <h2 style="margin:16px 0 8px;">Catches</h2>
+      <div id="plCatches" class="stack"></div>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase.js"></script>
+  <script src="auth.js"></script>
+  <script src="game.js"></script>
+  <script>GamePages.initPlayer();</script>
+</body>
+</html>

@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Game Management</title>
+  <link rel="icon" href="data:;base64,=" />
+  <link rel="stylesheet" href="style.css" />
+  <style>
+    .tabs{ display:flex; gap:8px; flex-wrap:wrap; margin:12px 0 4px; border-bottom:1px solid var(--line); }
+    .tab{
+      position:relative; padding:10px 14px; border:1px solid var(--line); border-bottom:none;
+      border-radius:12px 12px 0 0; background:transparent; color:var(--muted);
+      cursor:pointer; font-weight:600;
+    }
+    .tab.active{ color:var(--text); background:linear-gradient(180deg,#111a33,#0e172d); }
+    .tab .badge{
+      display:inline-flex; align-items:center; justify-content:center;
+      min-width:20px; height:20px; padding:0 6px; margin-left:8px;
+      border-radius:999px; background:var(--warn); color:#1a1206;
+      font-size:.78rem; font-weight:800; vertical-align:middle;
+    }
+    .tab-panel{ display:none; }
+    .tab-panel.active{ display:block; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <img id="gsAvatar" class="topbar-avatar" alt="Your avatar"/>
+      <div class="topbar-user">
+        <div id="gsName" class="topbar-name">Hi!</div>
+        <div id="gsUser" class="topbar-username">@user</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a id="gsBack" class="btn btn-ghost" href="#">Back to Game</a>
+      <a class="btn btn-ghost" href="home.html">Home</a>
+      <button id="gsLogout" class="btn btn-ghost">Log out</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="card">
+      <div id="banner" class="banner" style="display:none;"></div>
+      <h1 id="gsTitle">Game Management</h1>
+
+      <div class="tabs">
+        <button class="tab" data-tab="game">Game Settings</button>
+        <button class="tab" data-tab="catch">Catch Settings</button>
+        <button class="tab" data-tab="assign">Catch Assignment <span id="assignBadge" class="badge" style="display:none;">0</span></button>
+      </div>
+
+      <!-- ============ GAME SETTINGS: catch fields + leaderboard columns ============ -->
+      <div id="panel-game" class="tab-panel">
+        <section class="section" style="margin-top:12px;">
+          <h2 style="margin-top:0;">Catch fields</h2>
+          <p class="small">Choose which fields anglers must fill in, and the units shown.</p>
+          <div style="display:grid; gap:10px;">
+            <div class="row" style="gap:10px; flex-wrap:wrap;">
+              <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;">
+                <input id="setWeightRequired" type="checkbox" style="width:auto;"/> Weight required
+              </label>
+              <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;">
+                Weight unit
+                <select id="setWeightUnit" style="width:auto;">
+                  <option value="lb">lb</option>
+                  <option value="kg">kg</option>
+                </select>
+              </label>
+            </div>
+            <div class="row" style="gap:10px; flex-wrap:wrap;">
+              <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;">
+                <input id="setLengthRequired" type="checkbox" style="width:auto;"/> Length required
+              </label>
+              <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;">
+                Length unit
+                <select id="setLengthUnit" style="width:auto;">
+                  <option value="in">in</option>
+                  <option value="cm">cm</option>
+                </select>
+              </label>
+            </div>
+            <div><button id="saveFieldsBtn" class="btn" type="button">Save catch fields</button></div>
+          </div>
+        </section>
+
+        <section class="section" style="margin-top:12px;">
+          <h2 style="margin-top:0;">Leaderboard columns</h2>
+          <p class="small">Score is always shown. Choose which extra columns appear on the leaderboard.</p>
+          <div style="display:grid; gap:8px;">
+            <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;">
+              <input id="setShowSpecies" type="checkbox" style="width:auto;"/> Distinct species count
+            </label>
+            <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;">
+              <input id="setShowTotal" type="checkbox" style="width:auto;"/> Total catches
+            </label>
+            <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;">
+              <input id="setShowBiggest" type="checkbox" style="width:auto;"/> Biggest fish
+            </label>
+            <div><button id="saveLeaderboardBtn" class="btn" type="button">Save leaderboard columns</button></div>
+          </div>
+        </section>
+      </div>
+
+      <!-- ============ CATCH SETTINGS: bonus rules + add species + species list ============ -->
+      <div id="panel-catch" class="tab-panel">
+        <section class="section" style="margin-top:12px;">
+          <h2 style="margin-top:0;">Bonus rules</h2>
+          <div style="display:grid; gap:10px;">
+            <div>
+              <label for="setFirstCatch">First-catch bonus (points)</label>
+              <input id="setFirstCatch" type="number" step="1" value="0"/>
+            </div>
+            <div>
+              <label for="setRecordBonus">Record bonus (points)</label>
+              <input id="setRecordBonus" type="number" step="1" value="0"/>
+            </div>
+            <div>
+              <label for="setRecordMargin">Record margin (lb/kg)</label>
+              <input id="setRecordMargin" type="number" step="0.1" value="0"/>
+            </div>
+            <div><button id="saveBonusBtn" class="btn" type="button">Save bonus rules</button></div>
+          </div>
+        </section>
+
+        <section class="section" style="margin-top:12px;">
+          <h2 style="margin-top:0;">Add a species</h2>
+          <p class="small">Points can be 0 or negative. Negative is allowed but not the default.</p>
+          <div class="row" style="gap:8px; flex-wrap:wrap;">
+            <input id="newSpeciesName" type="text" placeholder="Largemouth Bass" style="flex:1; min-width:180px;"/>
+            <input id="newSpeciesPoints" type="number" step="1" value="0" style="width:110px;"/>
+            <button id="addSpeciesBtn" class="btn" type="button">Add</button>
+          </div>
+        </section>
+
+        <h2 style="margin:18px 0 8px;">Species &amp; points</h2>
+        <div id="speciesEditor" class="stack"></div>
+      </div>
+
+      <!-- ============ CATCH ASSIGNMENT: pending + valuation + reassign ============ -->
+      <div id="panel-assign" class="tab-panel">
+        <section id="pendingSpeciesSection" style="display:none; margin-top:18px;">
+          <h2 style="margin:0 0 8px;">Pending species suggestions</h2>
+          <p class="small">Set a point value and approve, or reject. Rejected names can't be suggested again (anglers may appeal once).</p>
+          <div id="pendingSpecies" class="stack"></div>
+        </section>
+
+        <section id="valuationSection" style="display:none; margin-top:18px;">
+          <h2 style="margin:0 0 8px;">Valuation requests</h2>
+          <p class="small">Approving sets the species' points for everyone (retroactively). Denying locks that one requester from asking again.</p>
+          <div id="valuationRequests" class="stack"></div>
+        </section>
+
+        <section style="margin-top:18px;">
+          <h2 style="margin:0 0 8px;">Reassign catches</h2>
+          <p class="small">Move a catch to the correct species (e.g. fix a mislabeled or rejected entry). Rejected ones are listed first. Scores update automatically.</p>
+          <div id="reassignList" class="stack"></div>
+        </section>
+
+        <div id="assignEmpty" class="muted" style="display:none; margin-top:18px;">No pending decisions right now.</div>
+      </div>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase.js"></script>
+  <script src="auth.js"></script>
+  <script src="game.js"></script>
+  <script>GamePages.initGameSettings();</script>
+</body>
+</html>

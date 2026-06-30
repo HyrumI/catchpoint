@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Home</title>
+  <link rel="icon" href="data:;base64,=" />
+  <link rel="stylesheet" href="style.css"/>
+</head>
+<body>
+  <!-- TOP STATIC BAR -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <img id="hiAvatar" class="topbar-avatar" alt="Your avatar"/>
+      <div class="topbar-user">
+        <div id="hiName" class="topbar-name">Hi!</div>
+        <div id="hiUser" class="topbar-username">@user</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button id="editBtn" class="btn btn-ghost" type="button">Edit user</button>
+      <button id="logoutBtn" class="btn btn-danger" type="button">Log out</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="card">
+      <!-- success / error banner will be injected above here -->
+      <div class="row" style="justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <h1 style="margin:0;">Your Games</h1>
+        <div style="display:flex; gap:10px;">
+          <a class="btn btn-ghost" href="join-games.html">Find / Join games</a>
+          <a class="btn" href="create-game.html">+ Create new game</a>
+        </div>
+      </div>
+      <p class="muted" id="gamesHelp">Select a game to play, or make a new one.</p>
+
+      <div id="gamesList" class="grid"></div>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase.js"></script>
+  <script src="auth.js"></script>
+  <script>AuthPages.initHomePage();</script>
+</body>
+</html>

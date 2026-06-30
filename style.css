@@ -1,0 +1,300 @@
+/* ====== Design System ====== */
+:root{
+  --bg: #0b1020;          /* page background */
+  --card: #0f172a;        /* surfaces/cards */
+  --card-2:#0c1224;       /* alt surface */
+  --text:#e6e8ee;         /* primary text */
+  --muted:#9aa4b2;        /* secondary text */
+  --line:#1f2940;         /* borders/dividers */
+  --accent:#60a5fa;       /* primary accent */
+  --accent-2:#34d399;     /* success */
+  --warn:#f59e0b;         /* warning */
+  --danger:#ef4444;       /* danger */
+  --radius:18px;          /* big rounding */
+  --radius-sm:12px;
+  --shadow: 0 8px 30px rgba(0,0,0,.35);
+  --shadow-sm: 0 4px 18px rgba(0,0,0,.25);
+  --focus: 0 0 0 3px rgba(96,165,250,.25);
+}
+
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0;
+  color:var(--text);
+  background: radial-gradient(1200px 800px at 10% -10%, #121a35 0%, transparent 60%) ,
+              radial-gradient(1400px 900px at 110% -20%, #0d1330 0%, transparent 65%),
+              var(--bg);
+  font: 16px/1.45 system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial,"Apple Color Emoji","Segoe UI Emoji";
+  -webkit-font-smoothing:antialiased; -moz-osx-font-smoothing:grayscale;
+}
+
+/* ====== Layout ====== */
+.container{max-width:1100px;margin:0 auto;padding:20px}
+
+.card{
+  background: linear-gradient(180deg, var(--card-2), var(--card));
+  border:1px solid var(--line);
+  border-radius:var(--radius);
+  box-shadow:var(--shadow);
+  padding:18px;
+}
+
+/* Subtle in-card sections */
+.section{
+  background:rgba(255,255,255,.02);
+  border:1px dashed var(--line);
+  border-radius:var(--radius-sm);
+  padding:12px;
+}
+
+/* ====== Top Bar (user bar) ====== */
+.topbar{
+  position:sticky; top:0; z-index:10;
+  display:flex; align-items:center; justify-content:space-between;
+  padding:10px 16px; backdrop-filter:saturate(140%) blur(6px);
+  background:linear-gradient(180deg, rgba(14,20,40,.85), rgba(14,20,40,.55));
+  border-bottom:1px solid var(--line);
+}
+.topbar-left{display:flex;gap:12px;align-items:center}
+.topbar-user{display:flex;flex-direction:column}
+.topbar-name{font-weight:700; letter-spacing:.2px}
+.topbar-username{color:var(--muted); font-size:.925rem}
+.topbar-avatar{
+  width:42px;height:42px;border-radius:50%;
+  background:#0b1224; object-fit:cover;
+  border:1px solid var(--line);
+}
+.topbar-actions{display:flex;gap:8px;align-items:center}
+
+/* ====== Headings & text ====== */
+h1,h2,h3{margin:0 0 8px}
+h1{font-size:1.4rem}
+h2{font-size:1.15rem;color:var(--text)}
+.muted{color:var(--muted)}
+.small{font-size:.9rem;color:var(--muted)}
+
+/* ====== Buttons ====== */
+.btn{
+  display:inline-flex; align-items:center; justify-content:center; gap:8px;
+  padding:10px 14px; border-radius:999px;
+  border:1px solid var(--line); background:linear-gradient(180deg,#111a33,#0e172d);
+  color:var(--text); text-decoration:none; cursor:pointer; user-select:none;
+  box-shadow:var(--shadow-sm);
+  transition:transform .06s ease, box-shadow .15s ease, background .2s ease, border-color .2s ease, opacity .2s ease;
+}
+.btn:hover{transform:translateY(-1px); box-shadow:0 10px 28px rgba(0,0,0,.35); border-color:#2a3a5e}
+.btn:active{transform:translateY(0)}
+.btn:focus-visible{outline:none; box-shadow:var(--focus)}
+
+.btn-ghost{
+  background:transparent; border-color:transparent; box-shadow:none;
+}
+.btn-ghost:hover{background:rgba(255,255,255,.04); border-color:var(--line)}
+
+.btn-danger{
+  background:linear-gradient(180deg, #2a0d12, #20080b);
+  border-color:#3a1118; color:#ffd7db;
+}
+.btn-danger:hover{border-color:#5c1721; background:linear-gradient(180deg,#3a1218,#25090e)}
+
+.btn-success{
+  background:linear-gradient(180deg, #0f2a1e, #0c1f17);
+  border-color:#194531; color:#d1fae5;
+}
+
+.btn-disabled{ pointer-events:none; opacity:.55; }
+
+/* ====== Inputs & Forms ====== */
+input, textarea, select{
+  width:100%; color:var(--text);
+  background:linear-gradient(180deg,#0d142b,#0b1224);
+  border:1px solid var(--line); border-radius:12px;
+  padding:10px 12px; outline:none;
+  transition:border-color .15s ease, box-shadow .15s ease, background .2s ease;
+}
+textarea{resize:vertical}
+input:focus, textarea:focus, select:focus{ border-color:#2a3a5e; box-shadow:var(--focus) }
+
+label{display:grid; gap:6px; font-weight:600; color:#cfd6e4}
+
+/* File input nicer spacing */
+input[type="file"]{
+  padding:10px; cursor:pointer; background:linear-gradient(180deg,#0c1328,#0a1020);
+}
+
+/* ====== HUD (wanted/coins) ====== */
+.hud{
+  display:flex; align-items:center; justify-content:space-between;
+  gap:16px; padding:8px 0 6px;
+  border-bottom:1px solid var(--line);
+}
+.hud .title{display:flex;align-items:baseline;gap:10px;font-weight:700}
+.stats{display:flex;gap:10px;flex-wrap:wrap}
+
+/* Pills (wanted/coins) */
+.pill{
+  display:inline-flex; align-items:center;
+  gap:8px; padding:8px 12px; border-radius:999px;
+  background:linear-gradient(180deg,#0c142b,#0a1123);
+  border:1px solid var(--line);
+}
+.pill-label{color:var(--muted); font-size:.9rem}
+.pill-value{font-weight:800; letter-spacing:.2px}
+
+/* ====== Chips ====== */
+.bounty-chip{
+  display:inline-flex; align-items:center; gap:6px;
+  padding:4px 10px; border-radius:999px;
+  background:linear-gradient(180deg,#0a1327,#091022);
+  border:1px solid #1d2a43; font-weight:700;
+  color:#cfe3ff; font-size:.9rem;
+}
+
+/* ====== Grids ====== */
+.grid{display:grid; gap:14px}
+.grid-patrons{
+  grid-template-columns: repeat(auto-fill, minmax(220px,1fr));
+}
+
+/* ====== Patron cards & Target card ====== */
+.patron-card, .target-card{
+  background:linear-gradient(180deg, #0e172f, #0b1328);
+  border:1px solid var(--line);
+  border-radius:var(--radius-sm);
+  padding:14px; box-shadow:var(--shadow-sm);
+  display:grid; gap:10px;
+  transition:transform .08s ease, box-shadow .2s ease, border-color .2s ease;
+}
+.patron-card:hover, .target-card:hover{
+  transform:translateY(-1px);
+  box-shadow:0 12px 28px rgba(0,0,0,.35);
+  border-color:#2a3a5e;
+}
+.patron-avatar, .target-avatar{
+  width:64px; height:64px; border-radius:14px; object-fit:cover;
+  background:#0a1122; border:1px solid var(--line);
+}
+.patron-name, .target-name{ font-weight:700; letter-spacing:.2px }
+.patron-username, .target-username{ color:var(--muted) }
+.target-actions, .game-actions, .row{ display:flex; gap:10px; align-items:center }
+
+.target-card.empty{
+  background:linear-gradient(180deg,#0c1329,#0a1122);
+  color:var(--muted); text-align:center; padding:18px;
+}
+
+/* ====== Excomunicados list ====== */
+.stack{display:flex; flex-direction:column; gap:12px}
+.ex-row{
+  display:flex; align-items:flex-start; justify-content:space-between; gap:12px;
+  padding:12px; background:linear-gradient(180deg,#0d152c,#0b1327);
+  border:1px solid var(--line); border-radius:12px;
+}
+.ex-left{display:flex; gap:12px; align-items:flex-start}
+.ex-avatar{
+  width:40px;height:40px;border-radius:10px;object-fit:cover;
+  background:#0a1122; border:1px solid var(--line);
+}
+
+/* ====== Banner (inline alerts) ====== */
+.banner{
+  display:block; margin:0 0 12px; padding:10px 12px;
+  border-radius:12px; border:1px solid #1d2a43;
+  background:linear-gradient(180deg,#0b162f,#0a1122);
+  color:#cfe3ff; font-weight:600;
+}
+.banner.err{
+  border-color:#3a1118;
+  background:linear-gradient(180deg,#2a0d12,#20080b);
+  color:#ffd7db;
+}
+
+/* ====== Links ====== */
+a{color:var(--accent); text-decoration:none}
+a:hover{text-decoration:underline}
+
+/* ====== Utilities ====== */
+.center{display:grid;place-items:center}
+.hidden{display:none}
+
+/* ====== Media ====== */
+@media (max-width:720px){
+  .topbar-actions{gap:6px}
+  .topbar-avatar{width:38px;height:38px}
+  .container{padding:14px}
+}
+
+/* ====== Nice scrollbars (Chrome/Edge) ====== */
+*::-webkit-scrollbar{width:10px;height:10px}
+*::-webkit-scrollbar-track{background:transparent}
+*::-webkit-scrollbar-thumb{
+  background:#172036; border:2px solid transparent; background-clip:padding-box; border-radius:999px;
+}
+*::-webkit-scrollbar-thumb:hover{background:#223357}
+
+/* ====== Subtle motion on mount ====== */
+.card, .patron-card, .target-card, .ex-row, .pill, .bounty-chip{
+  animation:fadeUp .25s ease both;
+}
+@keyframes fadeUp{
+  from{opacity:0; transform:translateY(4px)}
+  to{opacity:1; transform:translateY(0)}
+}
+
+
+/* ============================================================
+   Additions for the fishing app's auth + lobby pages.
+   Everything above is the original design system, unchanged.
+   ============================================================ */
+
+/* Center the standalone auth cards (login / signup) on desktop,
+   while staying full-width on mobile. Targets only top-level cards;
+   cards inside .container are unaffected. */
+body > .card{
+  max-width:520px;
+  margin:24px auto;
+}
+
+/* Form layout: stack label + field with a little breathing room */
+.form{ display:grid; gap:14px; }
+.form > div{ display:grid; gap:6px; }
+.section > div{ display:grid; gap:6px; margin-top:10px; }
+
+/* Header block (avatar + title) on signup / profile */
+.header{ display:flex; align-items:center; gap:14px; margin-bottom:8px; }
+.avatarPreview{
+  width:64px; height:64px; border-radius:14px; object-fit:cover;
+  background:#0a1122; border:1px solid var(--line); flex:0 0 auto;
+}
+
+/* Inline text link variant */
+.link{ color:var(--accent); font-weight:600; }
+.link:hover{ text-decoration:underline; }
+
+/* Divider used on login / signup */
+hr{ border:none; border-top:1px solid var(--line); margin:16px 0; }
+
+/* Search bar wrapper on the join page */
+.search-bar{ margin:10px 0 14px; }
+
+/* Game cards in the home + join lists */
+.game-card{
+  background:linear-gradient(180deg, #0e172f, #0b1328);
+  border:1px solid var(--line);
+  border-radius:var(--radius-sm);
+  padding:14px; box-shadow:var(--shadow-sm);
+  display:grid; gap:8px;
+  transition:transform .08s ease, box-shadow .2s ease, border-color .2s ease;
+}
+.game-card:hover{
+  transform:translateY(-1px);
+  box-shadow:0 12px 28px rgba(0,0,0,.35);
+  border-color:#2a3a5e;
+}
+.game-title{ font-weight:700; letter-spacing:.2px; font-size:1.05rem; }
+.game-meta{ color:var(--muted); font-size:.92rem; }
+.game-actions{ margin-top:4px; }
+
+/* Game cards animate in too */
+.game-card{ animation:fadeUp .25s ease both; }

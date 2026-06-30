@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Edit Profile</title>
+  <link rel="icon" href="data:;base64,=" />
+  <link rel="stylesheet" href="style.css"/>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <img id="pfAvatarTop" class="topbar-avatar" alt="Your avatar"/>
+      <div class="topbar-user">
+        <div id="pfNameTop" class="topbar-name">Your Name</div>
+        <div id="pfUserTop" class="topbar-username">@username</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a class="btn btn-ghost" href="home.html">Back to Home</a>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="card">
+      <div class="header">
+        <img id="avatarPreview" class="avatarPreview" alt="Profile preview"/>
+        <div>
+          <h1>Edit your profile</h1>
+          <p class="muted">Change your display name, profile picture, or password.</p>
+        </div>
+      </div>
+
+      <!-- Banner injected here on error/success -->
+      <form id="profileForm" class="form">
+        <div>
+          <label for="name">Display name</label>
+          <input id="name" type="text" required />
+        </div>
+
+        <div>
+          <label for="username">Username</label>
+          <input id="username" type="text" required />
+        </div>
+
+        <div>
+          <label for="avatar">Profile picture (optional)</label>
+          <input id="avatar" type="file" accept="image/*"/>
+        </div>
+
+        <div class="muted small">
+          <strong>Password (optional):</strong> leave blank to keep your current password.
+        </div>
+        <div>
+          <label for="password">New password</label>
+          <input id="password" type="password" autocomplete="new-password" />
+        </div>
+        <div>
+          <label for="password2">Confirm new password</label>
+          <input id="password2" type="password" autocomplete="new-password" />
+        </div>
+
+        <button class="btn" type="submit">Save changes</button>
+      </form>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase.js"></script>
+  <script src="auth.js"></script>
+  <script>AuthPages.initProfilePage();</script>
+</body>
+</html>

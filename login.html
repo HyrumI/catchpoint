@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Log In</title>
+  <link rel="icon" href="data:;base64,=" />
+  <link rel="stylesheet" href="style.css"/>
+</head>
+<body>
+  <div class="card">
+    <h1>Welcome back</h1>
+    <p class="muted">Log in to continue.</p>
+
+    <!-- success / error banner gets injected above here -->
+    <form id="loginForm" class="form">
+      <div>
+        <label for="login-email">Email</label>
+        <input id="login-email" type="email" autocomplete="email" required />
+      </div>
+      <div>
+        <label for="login-password">Password</label>
+        <input id="login-password" type="password" autocomplete="current-password" required />
+      </div>
+      <button class="btn" type="submit">Log In</button>
+    </form>
+
+    <hr/>
+    <div class="row">
+      <span class="small">New here?</span>
+      <a class="link" href="signup.html">Create an account</a>
+    </div>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase.js"></script>
+  <script src="auth.js"></script>
+  <script>AuthPages.initLoginPage();</script>
+</body>
+</html>
