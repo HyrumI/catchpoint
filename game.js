@@ -714,11 +714,11 @@ async function renderPendingSpecies(gid){
   data.forEach(s=>{
     const row=document.createElement('div'); row.className='ex-row';
     row.innerHTML=`
-      <div class="ex-left" style="flex:1; align-items:center;">
-        <strong>${esc(s.name)}</strong>
-        <span class="muted">suggested by @${esc(nameMap[s.suggested_by] || '?')}</span>
+      <div style="flex:1; display:grid; gap:6px;">
+        <input type="text" value="${esc(s.name)}" data-pending-name="${s.id}"/>
+        <span class="muted small">suggested by @${esc(nameMap[s.suggested_by] || '?')}</span>
       </div>
-      <div class="row" style="gap:8px;">
+      <div class="row" style="gap:8px; align-items:center;">
         <input type="number" step="1" value="0" data-pending-points="${s.id}" style="width:90px;"/>
         <button class="btn" data-approve-species="${s.id}">Approve</button>
         <button class="btn btn-danger" data-reject-species="${s.id}">Reject</button>
@@ -732,10 +732,16 @@ async function renderPendingSpecies(gid){
     const rj = e.target.closest('button[data-reject-species]');
     if(ap){
       const id = ap.getAttribute('data-approve-species');
-      const inp = host.querySelector(`input[data-pending-points="${id}"]`);
-      const pts = parseInt(inp.value, 10);
+      const nameInp = host.querySelector(`input[data-pending-name="${id}"]`);
+      const ptsInp  = host.querySelector(`input[data-pending-points="${id}"]`);
+      const name = nameInp.value.trim();
+      const pts  = parseInt(ptsInp.value, 10);
+      if(!name) return showBanner('Species name cannot be empty.', true);
       if(!Number.isFinite(pts)) return showBanner('Points must be a number.', true);
-      const { error } = await sb.from('species').update({ points:pts, status:'active' }).eq('id', id);
+      const { data: existing } = await sb.from('species').select('name').eq('game_id', gid).eq('status','active');
+      const taken = (existing||[]).map(s=>s.name.toLowerCase());
+      if(taken.includes(name.toLowerCase())) return showBanner(`"${name}" already exists as an active species.`, true);
+      const { error } = await sb.from('species').update({ name, points:pts, status:'active' }).eq('id', id);
       if(error) return showBanner('Could not approve: '+error.message, true);
       showBanner('Species approved.');
       await renderPendingSpecies(gid); await renderSpeciesEditor(gid);
