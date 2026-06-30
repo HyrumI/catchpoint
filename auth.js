@@ -25,6 +25,29 @@ function fileToDataURL(file){
   return new Promise((res,rej)=>{ const r=new FileReader(); r.onload=()=>res(r.result); r.onerror=rej; r.readAsDataURL(file); });
 }
 
+// Resize + re-encode a photo file to JPEG at max maxPx on the longest side.
+// Falls back to the original file if canvas is unavailable or encoding fails.
+function compressImage(file, maxPx=1200, quality=0.82){
+  return new Promise(resolve=>{
+    const img = new Image();
+    const objectUrl = URL.createObjectURL(file);
+    img.onload = ()=>{
+      URL.revokeObjectURL(objectUrl);
+      let { width, height } = img;
+      if(width > maxPx || height > maxPx){
+        if(width >= height){ height = Math.round(height * maxPx / width); width = maxPx; }
+        else { width = Math.round(width * maxPx / height); height = maxPx; }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width; canvas.height = height;
+      canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+      canvas.toBlob(blob => resolve(blob || file), 'image/jpeg', quality);
+    };
+    img.onerror = ()=>{ URL.revokeObjectURL(objectUrl); resolve(file); };
+    img.src = objectUrl;
+  });
+}
+
 // Upload a user's avatar to the public 'avatars' bucket (object name = user id,
 // overwritten on change) and return a cache-busted public URL. Requires an
 // authenticated session.

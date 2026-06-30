@@ -25,18 +25,44 @@ async function isMember(gameId, userId){
   return !!data;
 }
 
+// Signed URLs are cached in sessionStorage for 55 min (TTL is 1 h).
+// Stable URLs within a session let the browser cache the photo itself,
+// so the same photo is not re-downloaded from Supabase on every render.
+const _URL_TTL = 55 * 60 * 1000;
+function _urlCache(){ try{ return JSON.parse(sessionStorage.getItem('cp_url_cache')||'{}'); }catch{ return {}; } }
+function _saveUrlCache(c){ try{ sessionStorage.setItem('cp_url_cache', JSON.stringify(c)); }catch{} }
+
 async function signedUrl(path){
+  if(!path) return null;
+  const cache = _urlCache();
+  const hit = cache[path];
+  if(hit && hit.e > Date.now()) return hit.u;
   const { data, error } = await sb.storage.from('catch-photos').createSignedUrl(path, 3600);
-  return error ? null : data.signedUrl;
+  if(error || !data?.signedUrl) return null;
+  cache[path] = { u: data.signedUrl, e: Date.now() + _URL_TTL };
+  _saveUrlCache(cache);
+  return data.signedUrl;
 }
 
-// Batch-sign many paths -> { path: signedUrl }
+// Batch-sign many paths -> { path: signedUrl }, using session cache
 async function signedUrls(paths){
-  const map={}; const list=[...new Set((paths||[]).filter(Boolean))];
-  if(list.length===0) return map;
-  const { data, error } = await sb.storage.from('catch-photos').createSignedUrls(list, 3600);
-  if(error || !data) return map;
-  data.forEach(d=>{ if(d.signedUrl && !d.error) map[d.path]=d.signedUrl; });
+  const map = {};
+  const unique = [...new Set((paths||[]).filter(Boolean))];
+  if(!unique.length) return map;
+  const cache = _urlCache(); const now = Date.now();
+  const missing = [];
+  for(const p of unique){
+    const hit = cache[p];
+    if(hit && hit.e > now){ map[p] = hit.u; } else { missing.push(p); }
+  }
+  if(missing.length){
+    const { data } = await sb.storage.from('catch-photos').createSignedUrls(missing, 3600);
+    for(const d of (data||[])){ if(d.signedUrl && !d.error){
+      map[d.path] = d.signedUrl;
+      cache[d.path] = { u: d.signedUrl, e: now + _URL_TTL };
+    }}
+    _saveUrlCache(cache);
+  }
   return map;
 }
 
@@ -933,9 +959,9 @@ async function handleCatchSubmit(e, gid, game, myId){
   }).select('id').single();
   if(insErr){ submitBtn.disabled=false; return error('Could not save catch: '+insErr.message); }
 
-  const ext = (file.name.split('.').pop()||'jpg').toLowerCase().replace(/[^a-z0-9]/g,'') || 'jpg';
-  const path = `${gid}/${created.id}/${crypto.randomUUID()}.${ext}`;
-  const up = await sb.storage.from('catch-photos').upload(path, file, { contentType: file.type || 'image/jpeg' });
+  const compressed = await compressImage(file);
+  const path = `${gid}/${created.id}/${crypto.randomUUID()}.jpg`;
+  const up = await sb.storage.from('catch-photos').upload(path, compressed, { contentType: 'image/jpeg' });
   if(up.error){
     await sb.from('catches').delete().eq('id', created.id);
     submitBtn.disabled=false;
@@ -1204,9 +1230,9 @@ async function renderCatchDetail(gid, game, catchId, myId){
     const file=document.getElementById('defendPhoto').files[0];
     if(!file) return showBanner('Choose a photo first.', true);
     defendBtn.disabled=true;
-    const ext=(file.name.split('.').pop()||'jpg').toLowerCase().replace(/[^a-z0-9]/g,'')||'jpg';
-    const path=`${gid}/${catchId}/${crypto.randomUUID()}.${ext}`;
-    const up=await sb.storage.from('catch-photos').upload(path, file, { contentType:file.type||'image/jpeg' });
+    const compressedDefend = await compressImage(file);
+    const path=`${gid}/${catchId}/${crypto.randomUUID()}.jpg`;
+    const up=await sb.storage.from('catch-photos').upload(path, compressedDefend, { contentType:'image/jpeg' });
     if(up.error){ defendBtn.disabled=false; return showBanner('Upload failed: '+up.error.message, true); }
     const row=await sb.from('catch_photos').insert({ catch_id:catchId, url:path, uploaded_by:myId });
     if(row.error){ await sb.storage.from('catch-photos').remove([path]); defendBtn.disabled=false; return showBanner('Could not save photo: '+row.error.message, true); }
