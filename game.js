@@ -13,7 +13,7 @@ function gameIdFromUrl(){ return new URLSearchParams(location.search).get('id');
 
 async function loadGame(id){
   const { data, error } = await sb.from('games')
-    .select('id, name, owner_id, has_password, first_catch_bonus, record_bonus, record_margin, weight_required, weight_unit, length_required, length_unit, show_species_count, show_total_catches, show_biggest_fish, created_at')
+    .select('id, name, owner_id, has_password, first_catch_bonus, record_bonus, record_margin, weight_required, weight_unit, length_required, length_unit, show_species_count, show_total_catches, show_biggest_fish, join_code, code_visible_to_members, created_at')
     .eq('id', id).single();
   if(error) return null;
   return data;
@@ -179,6 +179,13 @@ async function initGameView(){
       `First-catch bonus: ${game.first_catch_bonus} pts \u00b7 ` +
       `Record bonus: ${game.record_bonus} pts \u00b7 ` +
       `Record margin: ${game.record_margin} ${game.weight_unit}`;
+  }
+
+  const joinCodeSection = document.getElementById('joinCodeSection');
+  if(joinCodeSection && (game.owner_id === profile.id || game.code_visible_to_members)){
+    joinCodeSection.style.display = '';
+    const codeEl = document.getElementById('joinCodeDisplay');
+    if(codeEl) codeEl.textContent = game.join_code || '(none set)';
   }
 
   const submitLink = document.getElementById('submitCatchLink');
@@ -446,6 +453,11 @@ async function initGameSettings(){
   document.getElementById('setShowBiggest').checked = game.show_biggest_fish;
   document.getElementById('saveLeaderboardBtn').addEventListener('click', ()=>saveLeaderboardSettings(gid));
 
+  document.getElementById('setJoinCode').value = game.join_code || '';
+  document.getElementById('setCodeVisible').checked = !!game.code_visible_to_members;
+  document.getElementById('saveJoinCodeBtn').addEventListener('click', ()=>saveJoinCode(gid));
+  document.getElementById('saveCodeVisibleBtn').addEventListener('click', ()=>saveCodeVisible(gid));
+
   document.getElementById('addSpeciesBtn').addEventListener('click', ()=>addSpecies(gid));
 
   await renderSpeciesEditor(gid);
@@ -566,6 +578,20 @@ async function renderReassignCatches(gid, game){
     showBanner('Catch reassigned.');
     await renderReassignCatches(gid, game);
   };
+}
+
+async function saveJoinCode(gid){
+  const code = document.getElementById('setJoinCode').value.trim();
+  const { error } = await sb.from('games').update({ join_code: code || null }).eq('id', gid);
+  if(error) return showBanner('Could not save join code: '+error.message, true);
+  showBanner('Join code saved.');
+}
+
+async function saveCodeVisible(gid){
+  const visible = document.getElementById('setCodeVisible').checked;
+  const { error } = await sb.from('games').update({ code_visible_to_members: visible }).eq('id', gid);
+  if(error) return showBanner('Could not save visibility: '+error.message, true);
+  showBanner('Visibility saved.');
 }
 
 async function saveBonusSettings(gid){
