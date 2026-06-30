@@ -322,24 +322,34 @@ hr{ border:none; border-top:1px solid var(--line); margin:16px 0; }
 /* Game cards animate in too */
 .game-card{ animation:fadeUp .25s ease both; }
 
-/* ====== Highlights Carousel (CP-29/31) ====== */
+/* ====== Highlights Carousel — center-snap rolodex (CP-29/31) ====== */
 .carousel{
-  display:flex; gap:8px; overflow-x:auto; padding:4px 0 10px;
+  display:flex; gap:14px;
+  overflow-x:auto; scroll-snap-type:x mandatory;
+  scroll-padding-inline:50%;
+  -webkit-overflow-scrolling:touch;
   scrollbar-width:none;
+  padding:8px 0 14px;
 }
 .carousel::-webkit-scrollbar{ display:none; }
 .carousel-card{
-  flex:0 0 auto; width:90px; border-radius:10px;
-  position:relative; cursor:pointer; overflow:hidden;
-  border:1px solid var(--line); background:#0a1122;
-  transition:transform .08s ease, box-shadow .15s ease;
+  flex:0 0 min(calc(100% - 80px), 320px);
+  aspect-ratio:1;
+  border-radius:18px;
+  overflow:hidden; position:relative; cursor:pointer;
+  border:2px solid var(--line); background:#0a1122;
+  scroll-snap-align:center;
+  opacity:.5;
+  transition:opacity .25s ease, border-color .25s ease;
 }
-.carousel-card:hover{ transform:translateY(-2px); box-shadow:var(--shadow-sm); }
-.carousel-card img{ width:90px; height:90px; object-fit:cover; display:block; }
+.carousel-card.active{
+  opacity:1;
+  border-color:#2a3a5e;
+}
+.carousel-card img{ width:100%; height:100%; object-fit:cover; display:block; }
 .carousel-label{
   position:absolute; bottom:0; left:0; right:0;
-  padding:3px 5px; font-size:.68rem; font-weight:700;
-  background:rgba(0,0,0,.72); color:#fff;
-  overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
-  line-height:1.35;
+  padding:28px 14px 13px;
+  background:linear-gradient(transparent, rgba(0,0,0,.78));
+  color:#fff; font-weight:700; font-size:.88rem; line-height:1.3;
 }

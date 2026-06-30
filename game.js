@@ -421,6 +421,20 @@ async function renderSpeciesPublic(gid){
 // ============================================================
 // Highlights carousels (CP-29, CP-31)
 // ============================================================
+function initCarousel(el){
+  // Set symmetric padding so first & last cards can center-snap
+  requestAnimationFrame(()=>{
+    const card = el.querySelector('.carousel-card');
+    if(!card) return;
+    const pad = Math.max(0, Math.round((el.clientWidth - card.offsetWidth) / 2));
+    el.style.paddingInline = pad + 'px';
+    // Highlight whichever card is ≥50% visible in the scroll container
+    const obs = new IntersectionObserver(entries=>{
+      entries.forEach(e=> e.target.classList.toggle('active', e.intersectionRatio >= 0.5));
+    }, { root: el, threshold: 0.5 });
+    el.querySelectorAll('.carousel-card').forEach(c=> obs.observe(c));
+  });
+}
 async function renderGameCarousel(gid, game, scoreCatches, scores){
   const host = document.getElementById('gameCarousel'); if(!host) return;
   const { breakdown } = scores;
@@ -477,11 +491,14 @@ async function renderGameCarousel(gid, game, scoreCatches, scores){
     </div>`;
   }).join('');
 
+  host.style.cssText = 'max-width:440px; margin:12px auto;';
   host.innerHTML = `<div class="carousel">${cards}</div>`;
-  host.querySelector('.carousel').addEventListener('click', e=>{
+  const cr = host.querySelector('.carousel');
+  cr.addEventListener('click', e=>{
     const card = e.target.closest('[data-catch]');
     if(card) location.href = `catch.html?id=${gid}&catch=${card.dataset.catch}`;
   });
+  initCarousel(cr);
 }
 
 async function renderPlayerCarousel(gid, game, scoreCatches, scores, targetId, myId, isSelf){
@@ -542,11 +559,14 @@ async function renderPlayerCarousel(gid, game, scoreCatches, scores, targetId, m
     </div>`;
   }).join('');
 
+  host.style.cssText = 'max-width:440px; margin:12px auto;';
   host.innerHTML = `<div class="carousel">${cards}</div>`;
-  host.querySelector('.carousel').addEventListener('click', e=>{
+  const cr2 = host.querySelector('.carousel');
+  cr2.addEventListener('click', e=>{
     const card = e.target.closest('[data-catch]');
     if(card) location.href = `catch.html?id=${gid}&catch=${card.dataset.catch}`;
   });
+  initCarousel(cr2);
 }
 
 // ============================================================
