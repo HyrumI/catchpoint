@@ -424,10 +424,10 @@ async function initPlayer(){
 
   document.getElementById('plBack').href = `game.html?id=${gid}`;
 
-  // Lightweight scoring query \u2014 all catches, no photos
+  // Lightweight scoring query \u2014 all catches, no photos (include name for filter dropdown)
   const [{ data: scoreCatches }, prof] = await Promise.all([
     sb.from('catches')
-      .select('id, user_id, weight, caught_at, time_manual, status, species(id, status, points)')
+      .select('id, user_id, weight, caught_at, time_manual, status, species(id, name, status, points)')
       .eq('game_id', gid),
     fetchProfiles([targetId]).then(m => m[targetId] || {})
   ]);
@@ -445,7 +445,29 @@ async function initPlayer(){
     ? `${s.biggest.weight} ${game.weight_unit}${s.biggest.species?' ('+s.biggest.species+')':''}`
     : '\u2014';
 
-  await renderPlayerCatches(gid, game, scores, targetId, profile.id, 0);
+  // Populate species filter from this player's unique species
+  const speciesSel = document.getElementById('plFilterSpecies');
+  if(speciesSel){
+    const playerSpecies = [...new Map(
+      (scoreCatches||[]).filter(c=>c.user_id===targetId && c.species)
+        .map(c=>[c.species.id, c.species])
+    ).values()].sort((a,b)=>a.name.localeCompare(b.name));
+    speciesSel.innerHTML = '<option value="">All species</option>' +
+      playerSpecies.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');
+  }
+
+  const rerender = (page)=> renderPlayerCatches(gid, game, scores, targetId, profile.id, page);
+  speciesSel?.addEventListener('change', ()=> rerender(0));
+  document.getElementById('plFilterBait')?.addEventListener('input', ()=> rerender(0));
+  document.getElementById('plFilterLocation')?.addEventListener('input', ()=> rerender(0));
+  document.getElementById('plFilterClear')?.addEventListener('click', ()=>{
+    if(speciesSel) speciesSel.value='';
+    const b=document.getElementById('plFilterBait'); if(b) b.value='';
+    const l=document.getElementById('plFilterLocation'); if(l) l.value='';
+    rerender(0);
+  });
+
+  await rerender(0);
 }
 
 async function renderPlayerCatches(gid, game, scores, targetId, myId, page){
@@ -454,15 +476,26 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page){
 
   const from = page * FEED_PAGE_SIZE;
   const to = from + FEED_PAGE_SIZE - 1;
-  const { data: catches, count } = await sb.from('catches')
+  const filterSpecies  = document.getElementById('plFilterSpecies')?.value || '';
+  const filterBait     = (document.getElementById('plFilterBait')?.value || '').trim();
+  const filterLocation = (document.getElementById('plFilterLocation')?.value || '').trim();
+
+  let query = sb.from('catches')
     .select('id, user_id, weight, length, bait, location, caught_at, time_manual, status, species(id, name, points, status), catch_photos(url)', { count: 'exact' })
-    .eq('game_id', gid)
-    .eq('user_id', targetId)
+    .eq('game_id', gid).eq('user_id', targetId)
     .order('caught_at', { ascending: false })
     .range(from, to);
+  if(filterSpecies)  query = query.eq('species_id', filterSpecies);
+  if(filterBait)     query = query.ilike('bait', `%${filterBait}%`);
+  if(filterLocation) query = query.ilike('location', `%${filterLocation}%`);
 
+  const { data: catches, count } = await query;
   const cs = catches || [];
-  if(cs.length === 0 && page === 0){ host.innerHTML='<div class="muted">No catches yet.</div>'; return; }
+  const hasFilter = filterSpecies || filterBait || filterLocation;
+  if(cs.length === 0 && page === 0){
+    host.innerHTML = `<div class="muted">${hasFilter ? 'No catches match the filter.' : 'No catches yet.'}</div>`;
+    return;
+  }
 
   const [challengeMap, urlMap] = await Promise.all([
     fetchChallengeMap(cs.map(c=>c.id)),
