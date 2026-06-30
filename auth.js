@@ -316,6 +316,7 @@ async function handleCreateGame(e){
     owner_id: profile.id,
     password: hasPassword ? pass : null,
     has_password: hasPassword,
+    join_code: hasPassword ? pass : null,
     first_catch_bonus: firstCatchBonus,
     record_bonus: recordBonus,
     record_margin: recordMargin,
