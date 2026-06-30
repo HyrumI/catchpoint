@@ -7,6 +7,9 @@
 // network. `sb` is the client created in supabase.js.
 // ============================================================
 
+// Blur number inputs on scroll so the wheel can't silently change their value.
+document.addEventListener('wheel', e=>{ if(e.target.type==='number') e.target.blur(); }, {passive:true});
+
 // ------------ small utils ------------
 function txt(id){ const el=document.getElementById(id); return el ? el.value.trim() : ''; }
 function rawPw(id){ const el=document.getElementById(id); return el ? el.value : ''; }
