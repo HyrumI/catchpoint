@@ -230,7 +230,7 @@ async function initGameView(){
   const submitLink = document.getElementById('submitCatchLink');
   if(submitLink){ if(!isViewer) submitLink.href=`catch-submit.html?id=${gid}`; else submitLink.style.display='none'; }
   const myLink = document.getElementById('myCatchesLink');
-  if(myLink){ if(!isViewer) myLink.href=`my-catches.html?id=${gid}`; else myLink.style.display='none'; }
+  if(myLink){ if(!isViewer) myLink.href=`player.html?id=${gid}&user=${profile.id}`; else myLink.style.display='none'; }
 
   const manage = document.getElementById('manageLink');
   if(manage){
@@ -464,7 +464,14 @@ async function initPlayer(){
       playerSpecies.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');
   }
 
-  const rerender = (page)=> renderPlayerCatches(gid, game, scores, targetId, profile.id, page);
+  const isSelf = targetId === profile.id;
+  const submitLink = document.getElementById('plSubmitLink');
+  if(submitLink){ if(isSelf){ submitLink.href=`catch-submit.html?id=${gid}`; submitLink.style.display=''; } }
+  if(isSelf && qs.get('pending')==='1'){
+    showBanner('Catch submitted. The species is awaiting pricing by the owner; it will count once priced.');
+  }
+
+  const rerender = (page)=> renderPlayerCatches(gid, game, scores, targetId, profile.id, page, isSelf);
   speciesSel?.addEventListener('change', ()=> rerender(0));
   document.getElementById('plFilterBait')?.addEventListener('input', ()=> rerender(0));
   document.getElementById('plFilterLocation')?.addEventListener('input', ()=> rerender(0));
@@ -480,7 +487,7 @@ async function initPlayer(){
   await rerender(0);
 }
 
-async function renderPlayerCatches(gid, game, scores, targetId, myId, page){
+async function renderPlayerCatches(gid, game, scores, targetId, myId, page, isSelf=false){
   const host = document.getElementById('plCatches'); if(!host) return;
   host.innerHTML='<div class="muted">Loading\u2026</div>';
 
@@ -500,8 +507,17 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page){
   if(filterBait)     query = query.ilike('bait', `%${filterBait}%`);
   if(filterLocation) query = query.ilike('location', `%${filterLocation}%`);
 
-  const { data: catches, count } = await query;
+  const [catchResult, reqResult, appealResult] = await Promise.all([
+    query,
+    isSelf ? sb.from('species_requests').select('species_id, status').eq('game_id', gid).eq('requested_by', myId) : Promise.resolve({ data: [] }),
+    isSelf ? sb.from('species_appeals').select('species_id').eq('game_id', gid).eq('appealed_by', myId) : Promise.resolve({ data: [] })
+  ]);
+  const { data: catches, count } = catchResult;
   const cs = catches || [];
+  const reqStatus = {};
+  (reqResult.data||[]).forEach(r=>{ reqStatus[r.species_id]=r.status; });
+  const appealed = new Set((appealResult.data||[]).map(a=>a.species_id));
+
   const hasFilter = filterSpecies || filterBait || filterLocation;
   if(cs.length === 0 && page === 0){
     host.innerHTML = `<div class="muted">${hasFilter ? 'No catches match the filter.' : 'No catches yet.'}</div>`;
@@ -520,7 +536,27 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page){
     const path = c.catch_photos?.[0]?.url; const url = path ? urlMap[path] : null;
     const label = catchLabel(c, sp, scores.breakdown[c.id]);
     const mine = c.user_id === myId;
-    const action = catchAction(gid, c, challengeMap[c.id], mine);
+    const action = isSelf ? '' : catchAction(gid, c, challengeMap[c.id], mine);
+
+    let selfCtl = '';
+    if(isSelf){
+      let valuationCtl = '';
+      if(sp.status==='active' && sp.points===0 && c.status!=='rejected'){
+        const st = reqStatus[sp.id];
+        if(!st)                 valuationCtl = `<button class="btn btn-ghost" data-request="${sp.id}">Ask owner to value this fish</button>`;
+        else if(st==='pending') valuationCtl = '<span class="muted">valuation requested</span>';
+        else if(st==='denied')  valuationCtl = '<span class="muted">valuation denied</span>';
+      }
+      let appealCtl = '';
+      if(sp.status==='rejected'){
+        appealCtl = appealed.has(sp.id)
+          ? '<span class="muted">appeal sent</span>'
+          : `<button class="btn btn-ghost" data-appeal="${sp.id}">Appeal (once)</button>`;
+      }
+      const editLink = `<a class="btn btn-ghost" href="catch-edit.html?id=${gid}&catch=${c.id}">Edit</a>`;
+      selfCtl = [editLink, valuationCtl, appealCtl].filter(Boolean).join(' ');
+    }
+
     const parts=[];
     parts.push(c.weight != null ? `${c.weight} ${game.weight_unit}` : 'NA');
     if(c.length != null) parts.push(`${c.length} ${game.length_unit}`);
@@ -535,6 +571,7 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page){
           <div><strong>${esc(sp.name||'?')}</strong> ${label}</div>
           ${meta?`<div class="muted small">${meta}</div>`:''}
           <div class="muted small">${formatTime(c.caught_at)}</div>
+          ${selfCtl?`<div style="margin-top:6px;">${selfCtl}</div>`:''}
         </div>
       </div>
       ${action?`<div class="row" style="gap:6px;">${action}</div>`:''}`;
@@ -544,12 +581,31 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page){
 
   const totalPages = Math.ceil((count||0) / FEED_PAGE_SIZE);
   if(totalPages > 1){
-    host.appendChild(renderPagination(page, totalPages, p => renderPlayerCatches(gid, game, scores, targetId, myId, p)));
+    host.appendChild(renderPagination(page, totalPages, p => renderPlayerCatches(gid, game, scores, targetId, myId, p, isSelf)));
   }
 
   host.onclick = async (e)=>{
-    const btn = e.target.closest('button[data-challenge]');
-    if(btn){ await openChallengeAndGo(gid, btn.getAttribute('data-challenge')); return; }
+    const reqBtn = e.target.closest('button[data-request]');
+    const appealBtn = e.target.closest('button[data-appeal]');
+    const challengeBtn = e.target.closest('button[data-challenge]');
+    if(reqBtn){
+      const sid = reqBtn.getAttribute('data-request');
+      const { error } = await sb.from('species_requests').insert({ species_id: sid, game_id: gid, requested_by: myId, status:'pending' });
+      if(error){ if(error.code==='23505') return showBanner('You already requested this one.', true); return showBanner('Could not send request: '+error.message, true); }
+      showBanner('Request sent to the owner.');
+      await renderPlayerCatches(gid, game, scores, targetId, myId, page, isSelf);
+      return;
+    }
+    if(appealBtn){
+      const sid = appealBtn.getAttribute('data-appeal');
+      const ins = await sb.from('species_appeals').insert({ species_id: sid, game_id: gid, appealed_by: myId });
+      if(ins.error){ if(ins.error.code==='23505') return showBanner('You already appealed this one.', true); return showBanner('Could not appeal: '+ins.error.message, true); }
+      await sb.from('species').update({ status:'pending' }).eq('id', sid).eq('status','rejected');
+      showBanner('Appeal sent. The owner will review it again.');
+      await renderPlayerCatches(gid, game, scores, targetId, myId, page, isSelf);
+      return;
+    }
+    if(challengeBtn){ await openChallengeAndGo(gid, challengeBtn.getAttribute('data-challenge')); return; }
     if(e.target.closest('.btn')) return;
     const row = e.target.closest('[data-catch]');
     if(row) location.href = `catch.html?id=${gid}&catch=${row.getAttribute('data-catch')}`;
@@ -1148,153 +1204,7 @@ async function handleCatchSubmit(e, gid, game, myId){
     return error('Could not record photo: '+photoRow.error.message);
   }
 
-  location.href = `my-catches.html?id=${gid}${r.pending?'&pending=1':''}`;
-}
-
-// ============================================================
-// Your catches
-// ============================================================
-async function initMyCatches(){
-  const profile = await requireProfile(); if(!profile) return;
-  fillTopbar(profile, { nameId:'mcName', userId:'mcUser', avatarId:'mcAvatar' });
-  document.getElementById('mcLogout').addEventListener('click', logout);
-
-  const gid = gameIdFromUrl();
-  if(!gid){ location.href='home.html'; return; }
-  const game = await loadGame(gid);
-  if(!game){ showBanner('Game not found.', true); return; }
-  const role = await getMemberRole(gid, profile.id);
-  if(!role){ showBanner('You are not a member of this game.', true); return; }
-  if(role==='viewer'){ location.href=`game.html?id=${gid}`; return; }
-
-  document.getElementById('mcBack').href = `game.html?id=${gid}`;
-  document.getElementById('mcSubmit').href = `catch-submit.html?id=${gid}`;
-  document.getElementById('mcTitle').textContent = 'Your catches \u2014 ' + game.name;
-
-  const qs=new URLSearchParams(location.search);
-  if(qs.get('pending')==='1'){
-    showBanner('Catch submitted. The species is awaiting pricing by the owner; it will count once priced.');
-  }
-
-  await renderMyCatches(gid, profile.id, game, 0);
-}
-
-async function renderMyCatches(gid, myId, game, page){
-  const host = document.getElementById('myCatches'); if(!host) return;
-  host.innerHTML = '<div class="muted">Loading\u2026</div>';
-
-  const from = page * FEED_PAGE_SIZE;
-  const to = from + FEED_PAGE_SIZE - 1;
-
-  const [
-    { data: scoreCatches },
-    { data: catches, count },
-    { data: myReqs },
-    { data: myAppeals }
-  ] = await Promise.all([
-    sb.from('catches')
-      .select('id, user_id, weight, caught_at, time_manual, status, species(id, status, points)')
-      .eq('game_id', gid),
-    sb.from('catches')
-      .select('id, user_id, weight, length, bait, location, caught_at, time_manual, status, species(id, name, points, status), catch_photos(url)', { count: 'exact' })
-      .eq('game_id', gid).eq('user_id', myId)
-      .order('caught_at', { ascending: false })
-      .range(from, to),
-    sb.from('species_requests').select('species_id, status').eq('game_id', gid).eq('requested_by', myId),
-    sb.from('species_appeals').select('species_id').eq('game_id', gid).eq('appealed_by', myId)
-  ]);
-
-  const scores = computeGameScores(game, scoreCatches||[]);
-  const cs = catches || [];
-  if(cs.length === 0 && page === 0){ host.innerHTML='<div class="muted">No catches yet. Submit one!</div>'; return; }
-
-  const reqStatus = {};
-  (myReqs||[]).forEach(r=>{ reqStatus[r.species_id]=r.status; });
-  const appealed = new Set((myAppeals||[]).map(a=>a.species_id));
-  const challengeMap = await fetchChallengeMap(cs.map(c=>c.id));
-
-  host.innerHTML='';
-  for(const c of cs){
-    const sp = c.species || {};
-    const photoPath = c.catch_photos?.[0]?.url || null;
-    const url = photoPath ? await signedUrl(photoPath) : null;
-
-    const pricing = catchLabel(c, sp, scores.breakdown[c.id]);
-
-    let valuationCtl = '';
-    if(sp.status==='active' && sp.points===0 && c.status!=='rejected'){
-      const st = reqStatus[sp.id];
-      if(!st)                 valuationCtl = `<button class="btn btn-ghost" data-request="${sp.id}">Ask owner to value this fish</button>`;
-      else if(st==='pending') valuationCtl = '<span class="muted">valuation requested</span>';
-      else if(st==='denied')  valuationCtl = '<span class="muted">valuation denied</span>';
-    }
-    let appealCtl = '';
-    if(sp.status==='rejected'){
-      appealCtl = appealed.has(sp.id)
-        ? '<span class="muted">appeal sent</span>'
-        : `<button class="btn btn-ghost" data-appeal="${sp.id}">Appeal (once)</button>`;
-    }
-    const editLink = `<a class="btn btn-ghost" href="catch-edit.html?id=${gid}&catch=${c.id}">Edit</a>`;
-    const ctl = [editLink, valuationCtl, appealCtl].filter(Boolean).join(' ');
-
-    const parts = [];
-    parts.push(c.weight != null ? `${c.weight} ${game.weight_unit}` : 'NA');
-    if(c.length != null) parts.push(`${c.length} ${game.length_unit}`);
-    if(c.bait)     parts.push(`on ${esc(c.bait)}`);
-    if(c.location) parts.push(`at ${esc(c.location)}`);
-    const meta = parts.join(' \u00b7 ');
-
-    const row=document.createElement('div'); row.className='ex-row'; row.style.cursor='pointer'; row.dataset.catch=c.id;
-    row.innerHTML = `
-      <div class="ex-left">
-        ${url?`<img class="ex-avatar" style="width:72px;height:72px;" src="${url}" alt="catch photo"/>`:''}
-        <div>
-          <div><strong>${esc(sp.name||'?')}</strong> ${pricing}</div>
-          ${meta?`<div class="muted small">${meta}</div>`:''}
-          <div class="muted small">${formatTime(c.caught_at)}</div>
-          ${ctl?`<div style="margin-top:6px;">${ctl}</div>`:''}
-        </div>
-      </div>`;
-    host.appendChild(row);
-  }
-
-  const totalPages = Math.ceil((count||0) / FEED_PAGE_SIZE);
-  if(totalPages > 1){
-    host.appendChild(renderPagination(page, totalPages, p => renderMyCatches(gid, myId, game, p)));
-  }
-
-  host.onclick = async (e)=>{
-    const reqBtn = e.target.closest('button[data-request]');
-    const appealBtn = e.target.closest('button[data-appeal]');
-    if(!reqBtn && !appealBtn){
-      if(e.target.closest('.btn')) return;
-      const row = e.target.closest('[data-catch]');
-      if(row){ location.href = `catch.html?id=${gid}&catch=${row.getAttribute('data-catch')}`; return; }
-    }
-    if(reqBtn){
-      const sid = reqBtn.getAttribute('data-request');
-      const { error } = await sb.from('species_requests')
-        .insert({ species_id: sid, game_id: gid, requested_by: myId, status:'pending' });
-      if(error){
-        if(error.code==='23505') return showBanner('You already requested this one.', true);
-        return showBanner('Could not send request: '+error.message, true);
-      }
-      showBanner('Request sent to the owner.');
-      await renderMyCatches(gid, myId, game, page);
-    } else if(appealBtn){
-      const sid = appealBtn.getAttribute('data-appeal');
-      const ins = await sb.from('species_appeals')
-        .insert({ species_id: sid, game_id: gid, appealed_by: myId });
-      if(ins.error){
-        if(ins.error.code==='23505') return showBanner('You already appealed this one.', true);
-        return showBanner('Could not appeal: '+ins.error.message, true);
-      }
-      // flip the rejected species back to pending (no-op if someone already did)
-      await sb.from('species').update({ status:'pending' }).eq('id', sid).eq('status','rejected');
-      showBanner('Appeal sent. The owner will review it again.');
-      await renderMyCatches(gid, myId, game, page);
-    }
-  };
+  location.href = `player.html?id=${gid}&user=${myId}${r.pending?'&pending=1':''}`;
 }
 
 // ============================================================
@@ -1455,7 +1365,7 @@ async function initCatchEdit(){
   if(error || !c){ showBanner('Catch not found.', true); return; }
   if(c.user_id !== profile.id){ showBanner('You can only edit your own catches.', true); return; }
 
-  document.getElementById('ceBack').href = `my-catches.html?id=${gid}`;
+  document.getElementById('ceBack').href = `player.html?id=${gid}&user=${profile.id}`;
   document.getElementById('ceTitle').textContent = 'Edit catch — ' + game.name;
 
   const wLabel = document.getElementById('weightLabel');
@@ -1592,7 +1502,7 @@ async function handleCatchEdit(e, gid, game, catchId, myId, original){
   }).eq('id', catchId).eq('user_id', myId);
 
   if(upErr){ saveBtn.disabled=false; return error('Could not save: '+upErr.message); }
-  location.href = `my-catches.html?id=${gid}`;
+  location.href = `player.html?id=${gid}&user=${myId}`;
 }
 
 async function handleCatchDelete(gid, catchId, catchPhotos, myId){
@@ -1604,14 +1514,13 @@ async function handleCatchDelete(gid, catchId, catchPhotos, myId){
 
   const { error } = await sb.from('catches').delete().eq('id', catchId).eq('user_id', myId);
   if(error){ return showBanner('Could not delete: '+error.message, true); }
-  location.href = `my-catches.html?id=${gid}`;
+  location.href = `player.html?id=${gid}&user=${myId}`;
 }
 
 window.GamePages = {
   initGameView,
   initGameSettings,
   initCatchSubmit,
-  initMyCatches,
   initPlayer,
   initCatchDetail,
   initCatchEdit
