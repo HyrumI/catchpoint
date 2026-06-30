@@ -422,17 +422,49 @@ async function renderSpeciesPublic(gid){
 // Highlights carousels (CP-29, CP-31)
 // ============================================================
 function initCarousel(el){
-  // Set symmetric padding so first & last cards can center-snap
   requestAnimationFrame(()=>{
-    const card = el.querySelector('.carousel-card');
-    if(!card) return;
-    const pad = Math.max(0, Math.round((el.clientWidth - card.offsetWidth) / 2));
-    el.style.paddingInline = pad + 'px';
-    // Highlight whichever card is ≥50% visible in the scroll container
+    const origCards = [...el.querySelectorAll('.carousel-card')];
+    if(!origCards.length) return;
+
+    const C  = origCards[0].offsetWidth;
+    const G  = 14;          // matches CSS gap
+    const W  = el.clientWidth;
+    const N  = origCards.length;
+    const unit = C + G;
+    const pad  = Math.max(0, Math.round((W - C) / 2));
+
+    // Triple the cards so the middle set is the "real" one
+    const before = origCards.map(c => c.cloneNode(true));
+    const after  = origCards.map(c => c.cloneNode(true));
+    el.innerHTML = '';
+    el.style.paddingInline  = pad + 'px';
+    el.style.scrollBehavior = 'auto';
+    [...before, ...origCards, ...after].forEach(c => el.appendChild(c));
+
+    // Jump to the first card of the middle set (instant, no animation)
+    el.scrollLeft = N * unit;
+
+    // Highlight the card closest to center
     const obs = new IntersectionObserver(entries=>{
       entries.forEach(e=> e.target.classList.toggle('active', e.intersectionRatio >= 0.5));
     }, { root: el, threshold: 0.5 });
     el.querySelectorAll('.carousel-card').forEach(c=> obs.observe(c));
+
+    // After each snap settles, silently jump if we've scrolled into a clone set
+    const loop = ()=>{
+      const s  = el.scrollLeft;
+      const idx = Math.round((s - 0) / unit); // which card is centered
+      if(idx < N)         el.scrollLeft = s + N * unit;
+      else if(idx >= 2*N) el.scrollLeft = s - N * unit;
+    };
+
+    if('onscrollend' in window){
+      el.addEventListener('scrollend', loop, { passive: true });
+    } else {
+      // Safari fallback: debounce scroll
+      let t;
+      el.addEventListener('scroll', ()=>{ clearTimeout(t); t = setTimeout(loop, 200); }, { passive: true });
+    }
   });
 }
 async function renderGameCarousel(gid, game, scoreCatches, scores){
@@ -491,7 +523,7 @@ async function renderGameCarousel(gid, game, scoreCatches, scores){
     </div>`;
   }).join('');
 
-  host.style.cssText = 'max-width:440px; margin:12px auto;';
+  host.style.cssText = 'max-width:510px; margin:12px auto;';
   host.innerHTML = `<div class="carousel">${cards}</div>`;
   const cr = host.querySelector('.carousel');
   cr.addEventListener('click', e=>{
@@ -559,7 +591,7 @@ async function renderPlayerCarousel(gid, game, scoreCatches, scores, targetId, m
     </div>`;
   }).join('');
 
-  host.style.cssText = 'max-width:440px; margin:12px auto;';
+  host.style.cssText = 'max-width:510px; margin:12px auto;';
   host.innerHTML = `<div class="carousel">${cards}</div>`;
   const cr2 = host.querySelector('.carousel');
   cr2.addEventListener('click', e=>{

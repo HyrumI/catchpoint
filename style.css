@@ -326,14 +326,13 @@ hr{ border:none; border-top:1px solid var(--line); margin:16px 0; }
 .carousel{
   display:flex; gap:14px;
   overflow-x:auto; scroll-snap-type:x mandatory;
-  scroll-padding-inline:50%;
   -webkit-overflow-scrolling:touch;
   scrollbar-width:none;
   padding:8px 0 14px;
 }
 .carousel::-webkit-scrollbar{ display:none; }
 .carousel-card{
-  flex:0 0 min(calc(100% - 80px), 320px);
+  flex:0 0 min(calc(100% - 64px), 380px);
   aspect-ratio:1;
   border-radius:18px;
   overflow:hidden; position:relative; cursor:pointer;
