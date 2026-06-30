@@ -1515,7 +1515,7 @@ async function renderCatchDetail(gid, game, catchId, myId){
       const { count } = await sb.from('favorites').select('id', { count:'exact', head:true }).eq('user_id', myId).eq('game_id', gid);
       if(count >= 10){ favBtn.disabled=false; return showBanner('You can only have 10 favorites per game.', true); }
       const { error: favErr } = await sb.from('favorites').insert({ user_id: myId, catch_id: catchId, game_id: gid });
-      if(favErr){ favBtn.disabled=false; return showBanner('Could not save favorite.', true); }
+      if(favErr){ favBtn.disabled=false; return showBanner('Could not save favorite: ' + favErr.message, true); }
     }
     await renderCatchDetail(gid, game, catchId, myId);
   });
