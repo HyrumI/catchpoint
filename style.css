@@ -66,6 +66,13 @@ body{
   border:1px solid var(--line);
 }
 .topbar-actions{display:flex;gap:8px;align-items:center}
+.topbar-profile-link{
+  display:flex; align-items:center; gap:12px;
+  text-decoration:none; color:inherit; cursor:pointer;
+  border-radius:var(--radius-sm); padding:4px 6px; margin:-4px -6px;
+  transition:background .15s ease;
+}
+.topbar-profile-link:hover{ background:rgba(255,255,255,.06); text-decoration:none; }
 
 /* ====== Headings & text ====== */
 h1,h2,h3{margin:0 0 8px}
