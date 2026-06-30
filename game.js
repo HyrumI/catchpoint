@@ -862,6 +862,13 @@ async function initGameSettings(){
     if(deleteConfirmInput.value.trim() !== game.name) return;
     deleteGameBtn.disabled = true;
     deleteGameBtn.textContent = 'Deleting…';
+    // clean up storage before deleting rows
+    const { data: catches } = await sb.from('catches').select('id').eq('game_id', gid);
+    if(catches?.length){
+      const { data: photos } = await sb.from('catch_photos').select('url').in('catch_id', catches.map(c=>c.id));
+      const paths = (photos||[]).map(p=>p.url).filter(Boolean);
+      if(paths.length) await sb.storage.from('catch-photos').remove(paths);
+    }
     const { error } = await sb.rpc('delete_game', { p_game_id: gid });
     if(error){
       deleteGameBtn.disabled = false;
