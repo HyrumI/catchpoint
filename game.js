@@ -50,10 +50,9 @@ function catchLabel(c, sp, breakdownEntry){
 // Build a small action control for a catch row, given any challenge on it.
 // `mine` = the viewer is the submitter (can't challenge own catch).
 function catchAction(gid, c, ch, mine){
-  const view = `<a class="btn btn-ghost" href="catch.html?id=${gid}&catch=${c.id}">View</a>`;
   if(ch && ch.status==='open') return `<a class="btn btn-ghost" href="catch.html?id=${gid}&catch=${c.id}">Vote</a>`;
-  if(!ch && c.status==='approved' && !mine) return `${view} <button class="btn btn-ghost" data-challenge="${c.id}">Challenge</button>`;
-  return view;
+  if(!ch && c.status==='approved' && !mine) return `<button class="btn btn-ghost" data-challenge="${c.id}">Challenge</button>`;
+  return '';
 }
 
 // Fetch challenges for a set of catch ids -> { catchId: { id, status } }
@@ -287,7 +286,7 @@ async function renderFeed(gid, game, catches, profilesMap, scores, challengeMap,
     if(c.weight != null) parts.push(`${c.weight} ${game.weight_unit}`);
     if(c.length != null) parts.push(`${c.length} ${game.length_unit}`);
     const meta=parts.join(' \u00b7 ');
-    const row=document.createElement('div'); row.className='ex-row';
+    const row=document.createElement('div'); row.className='ex-row'; row.style.cursor='pointer'; row.dataset.catch=c.id;
     row.innerHTML=`
       <div class="ex-left">
         ${url?`<img class="ex-avatar" style="width:64px;height:64px;" src="${url}" alt="catch"/>`:''}
@@ -297,14 +296,17 @@ async function renderFeed(gid, game, catches, profilesMap, scores, challengeMap,
           <div class="muted small">${formatTime(c.caught_at)}</div>
         </div>
       </div>
-      <div class="row" style="gap:6px;">${action}</div>`;
+      ${action?`<div class="row" style="gap:6px;">${action}</div>`:''}`;
     frag.appendChild(row);
   });
   host.appendChild(frag);
 
   host.onclick = async (e)=>{
-    const btn = e.target.closest('button[data-challenge]'); if(!btn) return;
-    await openChallengeAndGo(gid, btn.getAttribute('data-challenge'));
+    const btn = e.target.closest('button[data-challenge]');
+    if(btn){ await openChallengeAndGo(gid, btn.getAttribute('data-challenge')); return; }
+    if(e.target.closest('.btn')) return;
+    const row = e.target.closest('[data-catch]');
+    if(row) location.href = `catch.html?id=${gid}&catch=${row.getAttribute('data-catch')}`;
   };
 }
 
@@ -387,7 +389,7 @@ async function renderPlayerCatches(gid, game, catches, scores, challengeMap, myI
     if(c.bait)     parts.push(`on ${esc(c.bait)}`);
     if(c.location) parts.push(`at ${esc(c.location)}`);
     const meta=parts.join(' \u00b7 ');
-    const row=document.createElement('div'); row.className='ex-row';
+    const row=document.createElement('div'); row.className='ex-row'; row.style.cursor='pointer'; row.dataset.catch=c.id;
     row.innerHTML=`
       <div class="ex-left">
         ${url?`<img class="ex-avatar" style="width:72px;height:72px;" src="${url}" alt="catch"/>`:''}
@@ -397,14 +399,17 @@ async function renderPlayerCatches(gid, game, catches, scores, challengeMap, myI
           <div class="muted small">${formatTime(c.caught_at)}</div>
         </div>
       </div>
-      <div class="row" style="gap:6px;">${action}</div>`;
+      ${action?`<div class="row" style="gap:6px;">${action}</div>`:''}`;
     frag.appendChild(row);
   });
   host.appendChild(frag);
 
   host.onclick = async (e)=>{
-    const btn = e.target.closest('button[data-challenge]'); if(!btn) return;
-    await openChallengeAndGo(gid, btn.getAttribute('data-challenge'));
+    const btn = e.target.closest('button[data-challenge]');
+    if(btn){ await openChallengeAndGo(gid, btn.getAttribute('data-challenge')); return; }
+    if(e.target.closest('.btn')) return;
+    const row = e.target.closest('[data-catch]');
+    if(row) location.href = `catch.html?id=${gid}&catch=${row.getAttribute('data-catch')}`;
   };
 }
 
