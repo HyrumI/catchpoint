@@ -221,10 +221,10 @@ async function initGameView(){
   }
 
   const joinCodeSection = document.getElementById('joinCodeSection');
-  if(joinCodeSection && (game.owner_id === profile.id || game.code_visible_to_members)){
+  if(joinCodeSection && game.join_code && (game.owner_id === profile.id || game.code_visible_to_members)){
     joinCodeSection.style.display = '';
     const codeEl = document.getElementById('joinCodeDisplay');
-    if(codeEl) codeEl.textContent = game.join_code || '(none set)';
+    if(codeEl) codeEl.textContent = game.join_code;
   }
 
   const submitLink = document.getElementById('submitCatchLink');
