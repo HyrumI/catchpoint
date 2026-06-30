@@ -922,8 +922,13 @@ async function initCatchSubmit(){
 
   const wLabel = document.getElementById('weightLabel');
   const lLabel = document.getElementById('lengthLabel');
-  if(wLabel) wLabel.textContent = `Weight (${game.weight_unit})${game.weight_required?' *':''}`;
-  if(lLabel) lLabel.textContent = `Length (${game.length_unit})${game.length_required?' *':''}`;
+  if(wLabel) wLabel.textContent = `Weight${game.weight_required?' *':''}`;
+  if(lLabel) lLabel.textContent = `Length${game.length_required?' *':''}`;
+
+  const wUnitSel = document.getElementById('weightUnit');
+  const lUnitSel = document.getElementById('lengthUnit');
+  if(wUnitSel) wUnitSel.value = game.weight_unit;
+  if(lUnitSel) lUnitSel.value = game.length_unit;
 
   const sel = document.getElementById('speciesSelect');
   const { data: species } = await sb.from('species')
@@ -974,6 +979,24 @@ async function resolveSpeciesId(gid, sel, otherName, myId){
   return { id: created.id, pending: true };
 }
 
+function convertWeight(val, fromUnit, toUnit){
+  // convert to lb first, then to target
+  let lb;
+  if(fromUnit==='lb')      lb = val;
+  else if(fromUnit==='kg') lb = val * 2.2046226;
+  else if(fromUnit==='oz') lb = val / 16;
+  else                     lb = val;
+  if(toUnit==='lb')  return Math.round(lb * 10000) / 10000;
+  if(toUnit==='kg')  return Math.round((lb / 2.2046226) * 10000) / 10000;
+  return Math.round(lb * 10000) / 10000;
+}
+
+function convertLength(val, fromUnit, toUnit){
+  const inches = fromUnit==='cm' ? val / 2.54 : val;
+  if(toUnit==='cm') return Math.round(inches * 2.54 * 10000) / 10000;
+  return Math.round(inches * 10000) / 10000;
+}
+
 async function handleCatchSubmit(e, gid, game, myId){
   e.preventDefault();
   const error=(m)=>showBanner(m, true);
@@ -983,19 +1006,24 @@ async function handleCatchSubmit(e, gid, game, myId){
 
   const weightStr = document.getElementById('weight').value.trim();
   const lengthStr = document.getElementById('length').value.trim();
+  const weightInputUnit = document.getElementById('weightUnit')?.value || game.weight_unit;
+  const lengthInputUnit = document.getElementById('lengthUnit')?.value || game.length_unit;
   const bait = document.getElementById('bait').value.trim();
   const locationVal = document.getElementById('location').value.trim();
   const catchTimeVal = (document.getElementById('catchTime')||{}).value || '';
   const file = document.getElementById('photo').files[0];
 
-  if(game.weight_required && !weightStr) return error(`Weight (${game.weight_unit}) is required.`);
-  if(game.length_required && !lengthStr) return error(`Length (${game.length_unit}) is required.`);
+  if(game.weight_required && !weightStr) return error('Weight is required.');
+  if(game.length_required && !lengthStr) return error('Length is required.');
   if(!file) return error('A photo is required.');
 
-  const weight = weightStr ? parseFloat(weightStr) : null;
-  const length = lengthStr ? parseFloat(lengthStr) : null;
-  if(weightStr && !Number.isFinite(weight)) return error('Weight must be a number.');
-  if(lengthStr && !Number.isFinite(length)) return error('Length must be a number.');
+  const weightRaw = weightStr ? parseFloat(weightStr) : null;
+  const lengthRaw = lengthStr ? parseFloat(lengthStr) : null;
+  if(weightStr && !Number.isFinite(weightRaw)) return error('Weight must be a number.');
+  if(lengthStr && !Number.isFinite(lengthRaw)) return error('Length must be a number.');
+
+  const weight = weightRaw !== null ? convertWeight(weightRaw, weightInputUnit, game.weight_unit) : null;
+  const length = lengthRaw !== null ? convertLength(lengthRaw, lengthInputUnit, game.length_unit) : null;
 
   let caught_at = new Date().toISOString();
   const time_manual = !!catchTimeVal;

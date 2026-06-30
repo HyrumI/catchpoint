@@ -48,12 +48,25 @@
 
         <div>
           <label id="weightLabel" for="weight">Weight</label>
-          <input id="weight" type="number" step="0.01" placeholder="e.g. 4.50"/>
+          <div class="row" style="gap:8px;">
+            <input id="weight" type="number" step="0.01" placeholder="e.g. 4.50" style="flex:1;"/>
+            <select id="weightUnit" style="width:auto;">
+              <option value="lb">lb</option>
+              <option value="kg">kg</option>
+              <option value="oz">oz</option>
+            </select>
+          </div>
         </div>
 
         <div>
           <label id="lengthLabel" for="length">Length</label>
-          <input id="length" type="number" step="0.01" placeholder="optional"/>
+          <div class="row" style="gap:8px;">
+            <input id="length" type="number" step="0.01" placeholder="optional" style="flex:1;"/>
+            <select id="lengthUnit" style="width:auto;">
+              <option value="in">in</option>
+              <option value="cm">cm</option>
+            </select>
+          </div>
         </div>
 
         <div>
