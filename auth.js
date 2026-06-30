@@ -182,7 +182,6 @@ async function initHomePage(){
   }
 
   document.getElementById('logoutBtn').addEventListener('click', logout);
-  document.getElementById('editBtn').addEventListener('click', ()=>location.href='profile.html');
 
   await renderUserGames(profile.id);
 }
