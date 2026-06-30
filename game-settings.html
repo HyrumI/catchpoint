@@ -118,6 +118,16 @@
             <div><button id="saveLeaderboardBtn" class="btn" type="button">Save leaderboard columns</button></div>
           </div>
         </section>
+
+        <section class="section" style="margin-top:24px; border-color:var(--err);">
+          <h2 style="margin-top:0; color:var(--err);">Danger zone</h2>
+          <p class="small">Permanently delete this game and <strong>all</strong> data tied to it — catches, photos, members, species, scores. This cannot be undone.</p>
+          <div style="display:grid; gap:10px;">
+            <label for="deleteConfirmInput">Type the game name to enable deletion</label>
+            <input id="deleteConfirmInput" type="text" placeholder="Game name" autocomplete="off"/>
+            <button id="deleteGameBtn" class="btn btn-danger" type="button" disabled>Delete game permanently</button>
+          </div>
+        </section>
       </div>
 
       <!-- ============ CATCH SETTINGS: bonus rules + add species + species list ============ -->
