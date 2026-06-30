@@ -843,6 +843,8 @@ async function initCatchSubmit(){
   const otherWrap = document.getElementById('otherWrap');
   sel.addEventListener('change', ()=>{ otherWrap.style.display = sel.value==='__other__' ? '' : 'none'; });
 
+  previewAvatar('photo', 'photoPreview');
+
   document.getElementById('catchForm').addEventListener('submit', (e)=>handleCatchSubmit(e, gid, game, profile.id));
 }
 

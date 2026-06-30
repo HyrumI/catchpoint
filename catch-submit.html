@@ -30,6 +30,12 @@
 
       <form id="catchForm" class="form">
         <div>
+          <label for="photo">Photo *</label>
+          <input id="photo" type="file" accept="image/*" required/>
+          <img id="photoPreview" style="width:160px;height:160px;object-fit:cover;border-radius:12px;border:1px solid var(--line);background:#0a1122;margin-top:8px;display:block;"/>
+        </div>
+
+        <div>
           <label for="speciesSelect">Species</label>
           <select id="speciesSelect"></select>
         </div>
@@ -58,11 +64,6 @@
         <div>
           <label for="location">Location (optional)</label>
           <input id="location" type="text" placeholder="e.g. north dock"/>
-        </div>
-
-        <div>
-          <label for="photo">Photo *</label>
-          <input id="photo" type="file" accept="image/*" required/>
         </div>
 
         <button id="catchSubmitBtn" class="btn" type="submit">Submit catch</button>
