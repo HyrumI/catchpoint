@@ -150,19 +150,48 @@
       <div id="panel-catch" class="tab-panel">
         <section class="section" style="margin-top:12px;">
           <h2 style="margin-top:0;">Bonus rules</h2>
-          <div style="display:grid; gap:10px;">
-            <div>
-              <label for="setFirstCatch">First-catch bonus (points)</label>
-              <input id="setFirstCatch" type="number" step="1" value="0"/>
+          <p class="small">Toggle each bonus on or off. Disabled bonuses award no points and show no chip.</p>
+          <div style="display:grid; gap:16px;">
+
+            <div style="display:grid; gap:8px;">
+              <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;">
+                <input id="setFirstCatchEnabled" type="checkbox" style="width:auto;"/> First-catch bonus
+              </label>
+              <div>
+                <label for="setFirstCatch" class="small">Points</label>
+                <input id="setFirstCatch" type="number" step="1" value="0"/>
+              </div>
             </div>
-            <div>
-              <label for="setRecordBonus">Record bonus (points)</label>
-              <input id="setRecordBonus" type="number" step="1" value="0"/>
+
+            <div style="display:grid; gap:8px;">
+              <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;">
+                <input id="setRecordEnabled" type="checkbox" style="width:auto;"/> Record bonus
+              </label>
+              <div>
+                <label for="setRecordBonus" class="small">Points</label>
+                <input id="setRecordBonus" type="number" step="1" value="0"/>
+              </div>
+              <div>
+                <label for="setRecordMargin" class="small">Record margin (lb/kg)</label>
+                <input id="setRecordMargin" type="number" step="0.1" value="0"/>
+              </div>
             </div>
-            <div>
-              <label for="setRecordMargin">Record margin (lb/kg)</label>
-              <input id="setRecordMargin" type="number" step="0.1" value="0"/>
+
+            <div style="display:grid; gap:8px;">
+              <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;">
+                <input id="setBigFishEnabled" type="checkbox" style="width:auto;"/> Big fish bonus
+              </label>
+              <p class="small" style="margin:0;">Any catch at or over the weight threshold earns extra points. Set a per-species override in the list below (leave blank to use this default).</p>
+              <div>
+                <label for="setBigFishBonus" class="small">Points</label>
+                <input id="setBigFishBonus" type="number" step="1" value="0"/>
+              </div>
+              <div>
+                <label for="setBigFishThreshold" class="small">Game-wide weight threshold (blank = no default)</label>
+                <input id="setBigFishThreshold" type="number" step="0.1" placeholder="e.g. 5"/>
+              </div>
             </div>
+
           </div>
         </section>
 

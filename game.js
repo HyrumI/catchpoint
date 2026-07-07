@@ -13,7 +13,7 @@ function gameIdFromUrl(){ return new URLSearchParams(location.search).get('id');
 
 async function loadGame(id){
   const { data, error } = await sb.from('games')
-    .select('id, name, owner_id, has_password, status, first_catch_bonus, record_bonus, record_margin, weight_required, weight_unit, length_required, length_unit, show_species_count, show_total_catches, show_biggest_fish, join_code, code_visible_to_members, created_at')
+    .select('id, name, owner_id, has_password, status, first_catch_bonus, first_catch_enabled, record_bonus, record_enabled, record_margin, big_fish_enabled, big_fish_bonus, big_fish_threshold, weight_required, weight_unit, length_required, length_unit, show_species_count, show_total_catches, show_biggest_fish, join_code, code_visible_to_members, created_at')
     .eq('id', id).single();
   if(error) return null;
   return data;
@@ -123,11 +123,12 @@ function pointsLabel(sp, breakdownEntry){
   if(sp.status==='pending')  return '<span class="muted">awaiting pricing</span>';
   if(sp.status==='rejected') return '<span class="muted">not approved \u2014 0 pts</span>';
   if(sp.status==='retired')  return '<span class="muted">retired \u2014 0 pts</span>';
-  const b = breakdownEntry || { base:(Number(sp.points)||0), firstCatch:0, record:0 };
+  const b = breakdownEntry || { base:(Number(sp.points)||0), firstCatch:0, record:0, bigFish:0 };
   let html = `<span class="bounty-chip">${b.base} pts</span>`;
   if(b.firstCatch) html += ` <span class="bounty-chip" style="color:#d1fae5;border-color:#194531;">+${b.firstCatch} First Catch</span>`;
   if(b.record && b.isCurrentRecord)  html += ` <span class="bounty-chip" style="color:#ffe6b0;border-color:#4a3410;">+${b.record} Current Record</span>`;
   if(b.record && !b.isCurrentRecord) html += ` <span class="bounty-chip" style="color:#ffe6b0;border-color:#4a3410;">+${b.record} Previous Record</span>`;
+  if(b.bigFish) html += ` <span class="bounty-chip" style="color:#bfe3ff;border-color:#123047;">+${b.bigFish} Big Fish</span>`;
   return html;
 }
 
@@ -136,8 +137,13 @@ function pointsLabel(sp, breakdownEntry){
 //   perPlayer: { userId -> { score, total, species:Set, biggest:{weight,species,id} } }
 function computeGameScores(game, catches){
   const margin      = Number(game.record_margin)||0;
-  const firstBonus  = Number(game.first_catch_bonus)||0;
-  const recordBonus = Number(game.record_bonus)||0;
+  // CP-40: each bonus can be toggled off (default on for first/record, off for big fish)
+  const firstBonus  = game.first_catch_enabled === false ? 0 : (Number(game.first_catch_bonus)||0);
+  const recordBonus = game.record_enabled     === false ? 0 : (Number(game.record_bonus)||0);
+  // CP-41: big fish bonus — weight >= threshold (per-species override, else game default)
+  const bigEnabled  = game.big_fish_enabled === true;
+  const bigBonus    = Number(game.big_fish_bonus)||0;
+  const bigDefault  = game.big_fish_threshold != null ? Number(game.big_fish_threshold) : null;
 
   const perCatch = {};        // catchId -> total points
   const breakdown = {};       // catchId -> { base, firstCatch, record }
@@ -154,23 +160,29 @@ function computeGameScores(game, catches){
     // base points for all catches; bonuses computed separately over non-manual catches only
     for(const c of list){
       const base = effectivePoints(c.species);
-      breakdown[c.id] = { base, firstCatch: 0, record: 0 };
+      breakdown[c.id] = { base, firstCatch: 0, record: 0, bigFish: 0 };
       perCatch[c.id] = base;
     }
     let record = null;
     let firstAssigned = false;
     let currentRecordId = null;
     for(const c of list.filter(c=>!c.time_manual)){
-      let fc = 0, rec = 0;
+      let fc = 0, rec = 0, big = 0;
       if(!firstAssigned){ fc = firstBonus; firstAssigned = true; } // earliest non-manual = first catch
       if(c.weight != null){
         const w = Number(c.weight);
         if(record === null){ record = w; }                 // first weighed non-manual sets the record, no bonus
         else if(w >= record + margin){ rec = recordBonus; record = w; currentRecordId = c.id; }
+        if(bigEnabled && bigBonus){                         // big fish: NA/manual already excluded
+          const thr = (c.species && c.species.big_fish_threshold != null)
+            ? Number(c.species.big_fish_threshold) : bigDefault;
+          if(thr != null && w >= thr) big = bigBonus;
+        }
       }
       breakdown[c.id].firstCatch = fc;
       breakdown[c.id].record = rec;
-      perCatch[c.id] = breakdown[c.id].base + fc + rec;
+      breakdown[c.id].bigFish = big;
+      perCatch[c.id] = breakdown[c.id].base + fc + rec + big;
     }
     if(currentRecordId) breakdown[currentRecordId].isCurrentRecord = true;
   }
@@ -215,10 +227,12 @@ async function initGameView(){
 
   const bonus = document.getElementById('bonusSummary');
   if(bonus){
-    bonus.textContent =
-      `First-catch bonus: ${game.first_catch_bonus} pts \u00b7 ` +
-      `Record bonus: ${game.record_bonus} pts \u00b7 ` +
-      `Record margin: ${game.record_margin} ${game.weight_unit}`;
+    const bits = [];
+    if(game.first_catch_enabled !== false) bits.push(`First-catch bonus: ${game.first_catch_bonus} pts`);
+    if(game.record_enabled !== false)      bits.push(`Record bonus: ${game.record_bonus} pts \u00b7 margin ${game.record_margin} ${game.weight_unit}`);
+    if(game.big_fish_enabled === true && game.big_fish_threshold != null)
+      bits.push(`Big fish: +${game.big_fish_bonus} pts at \u2265${game.big_fish_threshold} ${game.weight_unit}`);
+    bonus.textContent = bits.length ? bits.join(' \u00b7 ') : 'No bonuses enabled.';
   }
 
   const joinCodeSection = document.getElementById('joinCodeSection');
@@ -274,7 +288,7 @@ async function refreshGameBoards(gid, game, myId, isViewer){
   // Lightweight query for scoring — no photos, no display-only fields
   const [{ data: scoreCatches }, { data: mem }] = await Promise.all([
     sb.from('catches')
-      .select('id, user_id, weight, caught_at, time_manual, status, species(id, status, points)')
+      .select('id, user_id, weight, caught_at, time_manual, status, species(id, status, points, big_fish_threshold)')
       .eq('game_id', gid),
     sb.from('game_members').select('user_id, role, display_name').eq('game_id', gid)
   ]);
@@ -616,7 +630,7 @@ async function initPlayer(){
   // Lightweight scoring query \u2014 all catches, no photos (include name for filter dropdown)
   const [{ data: scoreCatches }, profMap, { data: memRow }] = await Promise.all([
     sb.from('catches')
-      .select('id, user_id, weight, caught_at, time_manual, status, species(id, name, status, points)')
+      .select('id, user_id, weight, caught_at, time_manual, status, species(id, name, status, points, big_fish_threshold)')
       .eq('game_id', gid),
     fetchProfiles([targetId]),
     sb.from('game_members').select('display_name').eq('game_id', gid).eq('user_id', targetId).maybeSingle()
@@ -828,9 +842,14 @@ const GAME_FIELDS = [
   ['setCodeVisible',   'checked',  'code_visible_to_members'],
 ];
 const BONUS_FIELDS = [
-  ['setFirstCatch',  'int',   'first_catch_bonus'],
-  ['setRecordBonus', 'int',   'record_bonus'],
-  ['setRecordMargin','float', 'record_margin'],
+  ['setFirstCatchEnabled','checked',  'first_catch_enabled'],
+  ['setFirstCatch',       'int',      'first_catch_bonus'],
+  ['setRecordEnabled',    'checked',  'record_enabled'],
+  ['setRecordBonus',      'int',      'record_bonus'],
+  ['setRecordMargin',     'float',    'record_margin'],
+  ['setBigFishEnabled',   'checked',  'big_fish_enabled'],
+  ['setBigFishBonus',     'int',      'big_fish_bonus'],
+  ['setBigFishThreshold', 'floatnull','big_fish_threshold'],
 ];
 
 function readField(id, type){
@@ -838,6 +857,7 @@ function readField(id, type){
   if(type==='checked')  return el.checked;
   if(type==='int')    { const n = parseInt(el.value, 10);  return Number.isFinite(n) ? n : null; }
   if(type==='float')  { const n = parseFloat(el.value);    return Number.isFinite(n) ? n : null; }
+  if(type==='floatnull'){ const v = el.value.trim(); if(!v) return null; const n = parseFloat(v); return Number.isFinite(n) ? n : null; }
   if(type==='joincode') return el.value.trim() || null;
   return el.value;
 }
@@ -850,12 +870,15 @@ function writeField(id, type, val){
 function gameTabDirty(saved){
   return GAME_FIELDS.some(([id,t,col])=> readField(id,t) !== saved[col]);
 }
-function catchTabDirty(saved, savedPoints){
+function catchTabDirty(saved, savedPoints, savedThresholds){
   if(BONUS_FIELDS.some(([id,t,col])=> readField(id,t) !== saved[col])) return true;
-  return [...document.querySelectorAll('input[data-points]')].some(inp=>{
+  const pointsDirty = [...document.querySelectorAll('input[data-points]')].some(inp=>{
     const v = parseInt(inp.value, 10);
     return Number.isFinite(v) && v !== savedPoints[inp.getAttribute('data-points')];
   });
+  if(pointsDirty) return true;
+  return [...document.querySelectorAll('input[data-bigfish]')].some(inp=>
+    readThreshold(inp) !== savedThresholds[inp.getAttribute('data-bigfish')]);
 }
 
 async function saveGameTab(gid, saved){
@@ -869,9 +892,17 @@ async function saveGameTab(gid, saved){
   return true;
 }
 
-async function saveCatchTab(gid, saved, savedPoints){
+function readThreshold(inp){
+  const v = inp.value.trim(); if(!v) return null;
+  const n = parseFloat(v); return Number.isFinite(n) ? n : null;
+}
+
+async function saveCatchTab(gid, saved, savedPoints, savedThresholds){
+  // required numeric fields must parse; checkboxes and the nullable threshold are exempt
   for(const [id,t] of BONUS_FIELDS){
-    if(readField(id,t) === null) return (showBanner('Bonus values must be numbers.', true), false);
+    if((t==='int' || t==='float') && readField(id,t) === null){
+      return (showBanner('Bonus values must be numbers.', true), false);
+    }
   }
   const update = {};
   BONUS_FIELDS.forEach(([id,t,col])=>{ const v = readField(id,t); if(v !== saved[col]) update[col] = v; });
@@ -880,6 +911,12 @@ async function saveCatchTab(gid, saved, savedPoints){
     const sid = inp.getAttribute('data-points');
     const v = parseInt(inp.value, 10);
     if(Number.isFinite(v) && v !== savedPoints[sid]) pointChanges.push({ sid, points:v });
+  });
+  const thresholdChanges = [];
+  document.querySelectorAll('input[data-bigfish]').forEach(inp=>{
+    const sid = inp.getAttribute('data-bigfish');
+    const v = readThreshold(inp);
+    if(v !== savedThresholds[sid]) thresholdChanges.push({ sid, threshold:v });
   });
   if(Object.keys(update).length){
     const { error } = await sb.from('games').update(update).eq('id', gid);
@@ -890,6 +927,11 @@ async function saveCatchTab(gid, saved, savedPoints){
     const { error } = await sb.from('species').update({ points:pc.points }).eq('id', pc.sid);
     if(error){ showBanner('Could not save species points: '+error.message, true); return false; }
     savedPoints[pc.sid] = pc.points;
+  }
+  for(const tc of thresholdChanges){
+    const { error } = await sb.from('species').update({ big_fish_threshold:tc.threshold }).eq('id', tc.sid);
+    if(error){ showBanner('Could not save big-fish threshold: '+error.message, true); return false; }
+    savedThresholds[tc.sid] = tc.threshold;
   }
   showBanner('Changes saved.');
   return true;
@@ -920,32 +962,41 @@ async function initGameSettings(){
   document.getElementById('setShowBiggest').checked     = game.show_biggest_fish;
   document.getElementById('setJoinCode').value          = game.join_code || '';
   document.getElementById('setCodeVisible').checked     = !!game.code_visible_to_members;
-  document.getElementById('setFirstCatch').value        = game.first_catch_bonus;
-  document.getElementById('setRecordBonus').value       = game.record_bonus;
-  document.getElementById('setRecordMargin').value      = game.record_margin;
+  document.getElementById('setFirstCatchEnabled').checked = game.first_catch_enabled !== false;
+  document.getElementById('setFirstCatch').value          = game.first_catch_bonus;
+  document.getElementById('setRecordEnabled').checked     = game.record_enabled !== false;
+  document.getElementById('setRecordBonus').value         = game.record_bonus;
+  document.getElementById('setRecordMargin').value        = game.record_margin;
+  document.getElementById('setBigFishEnabled').checked    = game.big_fish_enabled === true;
+  document.getElementById('setBigFishBonus').value        = game.big_fish_bonus;
+  document.getElementById('setBigFishThreshold').value    = game.big_fish_threshold ?? '';
 
   // ---- CP-36: one Save button per form tab, with dirty tracking ----
   const saved = {};
   [...GAME_FIELDS, ...BONUS_FIELDS].forEach(([id,t,col])=>{ saved[col] = readField(id,t); });
-  let savedPoints = {};  // speciesId -> last-saved points
+  let savedPoints = {};      // speciesId -> last-saved points
+  let savedThresholds = {};  // speciesId -> last-saved big-fish threshold (or null)
 
   const saveGameBtn  = document.getElementById('saveGameBtn');
   const saveCatchBtn = document.getElementById('saveCatchBtn');
   const refreshDirty = ()=>{
     saveGameBtn.disabled  = !gameTabDirty(saved);
-    saveCatchBtn.disabled = !catchTabDirty(saved, savedPoints);
+    saveCatchBtn.disabled = !catchTabDirty(saved, savedPoints, savedThresholds);
   };
   ['panel-game','panel-catch'].forEach(pid=>{
     const p = document.getElementById(pid);
     p.addEventListener('input',  refreshDirty);
     p.addEventListener('change', refreshDirty);
   });
-  saveGameBtn.addEventListener('click',  async ()=>{ saveGameBtn.disabled = true;  await saveGameTab(gid, saved);               refreshDirty(); });
-  saveCatchBtn.addEventListener('click', async ()=>{ saveCatchBtn.disabled = true; await saveCatchTab(gid, saved, savedPoints); refreshDirty(); });
+  saveGameBtn.addEventListener('click',  async ()=>{ saveGameBtn.disabled = true;  await saveGameTab(gid, saved);                                refreshDirty(); });
+  saveCatchBtn.addEventListener('click', async ()=>{ saveCatchBtn.disabled = true; await saveCatchTab(gid, saved, savedPoints, savedThresholds); refreshDirty(); });
 
   const afterSpeciesRender = (species)=>{
-    savedPoints = {};
-    species.forEach(s=>{ savedPoints[s.id] = s.points; });
+    savedPoints = {}; savedThresholds = {};
+    species.forEach(s=>{
+      savedPoints[s.id] = s.points;
+      savedThresholds[s.id] = s.big_fish_threshold == null ? null : Number(s.big_fish_threshold);
+    });
     refreshDirty();
   };
   const refreshSpecies = ()=> renderSpeciesEditor(gid, afterSpeciesRender);
@@ -954,9 +1005,9 @@ async function initGameSettings(){
   });
 
   // warn on tab switch / page leave with unsaved changes
-  const anyDirty = ()=> gameTabDirty(saved) || catchTabDirty(saved, savedPoints);
+  const anyDirty = ()=> gameTabDirty(saved) || catchTabDirty(saved, savedPoints, savedThresholds);
   window.settingsCanLeaveTab = (cur)=>{
-    const dirty = (cur==='game' && gameTabDirty(saved)) || (cur==='catch' && catchTabDirty(saved, savedPoints));
+    const dirty = (cur==='game' && gameTabDirty(saved)) || (cur==='catch' && catchTabDirty(saved, savedPoints, savedThresholds));
     if(!dirty) return true;
     if(!confirm('You have unsaved changes in this tab. Discard them?')) return false;
     [...GAME_FIELDS, ...BONUS_FIELDS].forEach(([id,t,col])=> writeField(id,t,saved[col]));
@@ -1199,7 +1250,7 @@ async function renderSpeciesEditor(gid, afterRender){
   const host = document.getElementById('speciesEditor'); if(!host) return;
   host.innerHTML='';
   const { data: species, error } = await sb.from('species')
-    .select('id, name, points, status').eq('game_id', gid).in('status', ['active','retired'])
+    .select('id, name, points, status, big_fish_threshold').eq('game_id', gid).in('status', ['active','retired'])
     .order('status').order('name');
   if(error){ showBanner('Could not load species: '+error.message, true); return; }
   if(!species || species.length===0){
@@ -1216,8 +1267,13 @@ async function renderSpeciesEditor(gid, afterRender){
         <strong>${esc(s.name)}</strong>
         ${retired?'<span class="muted">(retired)</span>':''}
       </div>
-      <div class="row" style="gap:8px;">
-        <input type="number" step="1" value="${s.points}" data-points="${s.id}" style="width:90px;" ${retired?'disabled':''}/>
+      <div class="row" style="gap:8px; align-items:center;">
+        <label class="muted small" style="flex-direction:row; gap:4px; align-items:center;">pts
+          <input type="number" step="1" value="${s.points}" data-points="${s.id}" style="width:80px;" ${retired?'disabled':''}/>
+        </label>
+        <label class="muted small" style="flex-direction:row; gap:4px; align-items:center;">big fish ≥
+          <input type="number" step="0.1" value="${s.big_fish_threshold ?? ''}" data-bigfish="${s.id}" placeholder="default" style="width:80px;" ${retired?'disabled':''}/>
+        </label>
         ${retired
           ? `<button class="btn btn-ghost" data-unretire="${s.id}">Un-retire</button>`
           : `<button class="btn btn-danger" data-remove="${s.id}">Remove</button>`}
@@ -1667,7 +1723,7 @@ async function renderCatchDetail(gid, game, catchId, myId){
 
   const [{ data: c, error }, { data: allCatches }, { data: mem }] = await Promise.all([
     sb.from('catches').select('id, user_id, weight, length, bait, location, caught_at, time_manual, status, species(id, name, points, status), catch_photos(id, url)').eq('id', catchId).single(),
-    sb.from('catches').select('id, user_id, weight, caught_at, time_manual, status, species(id, status, points)').eq('game_id', gid),
+    sb.from('catches').select('id, user_id, weight, caught_at, time_manual, status, species(id, status, points, big_fish_threshold)').eq('game_id', gid),
     sb.from('game_members').select('user_id').eq('game_id', gid)
   ]);
   if(error || !c){ host.innerHTML=''; showBanner('Catch not found.', true); return; }
