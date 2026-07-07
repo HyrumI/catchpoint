@@ -13,7 +13,7 @@ function gameIdFromUrl(){ return new URLSearchParams(location.search).get('id');
 
 async function loadGame(id){
   const { data, error } = await sb.from('games')
-    .select('id, name, owner_id, has_password, first_catch_bonus, record_bonus, record_margin, weight_required, weight_unit, length_required, length_unit, show_species_count, show_total_catches, show_biggest_fish, join_code, code_visible_to_members, created_at')
+    .select('id, name, owner_id, has_password, status, first_catch_bonus, record_bonus, record_margin, weight_required, weight_unit, length_required, length_unit, show_species_count, show_total_catches, show_biggest_fish, join_code, code_visible_to_members, created_at')
     .eq('id', id).single();
   if(error) return null;
   return data;
@@ -227,8 +227,23 @@ async function initGameView(){
     if(codeEl) codeEl.textContent = game.join_code;
   }
 
+  const isActive = (game.status || 'active') === 'active';
+  const statusBanner = document.getElementById('statusBanner');
+  if(statusBanner){
+    if(game.status === 'paused'){
+      statusBanner.textContent = 'This game is paused. New catches are temporarily blocked.';
+      statusBanner.style.display = '';
+    } else if(game.status === 'ended'){
+      statusBanner.textContent = 'This game has ended. No new catches can be submitted.';
+      statusBanner.style.display = '';
+    }
+  }
+
   const submitLink = document.getElementById('submitCatchLink');
-  if(submitLink){ if(!isViewer) submitLink.href=`catch-submit.html?id=${gid}`; else submitLink.style.display='none'; }
+  if(submitLink){
+    if(isViewer || !isActive) submitLink.style.display='none';
+    else submitLink.href=`catch-submit.html?id=${gid}`;
+  }
   const myLink = document.getElementById('myCatchesLink');
   if(myLink){ if(!isViewer) myLink.href=`player.html?id=${gid}&user=${profile.id}`; else myLink.style.display='none'; }
   const mySettingsLink = document.getElementById('mySettingsLink');
@@ -839,6 +854,9 @@ async function initGameSettings(){
   document.getElementById('setShowBiggest').checked = game.show_biggest_fish;
   document.getElementById('saveLeaderboardBtn').addEventListener('click', ()=>saveLeaderboardSettings(gid));
 
+  document.getElementById('setStatus').value = game.status || 'active';
+  document.getElementById('saveStatusBtn').addEventListener('click', ()=>saveGameStatus(gid));
+
   document.getElementById('setJoinCode').value = game.join_code || '';
   document.getElementById('setCodeVisible').checked = !!game.code_visible_to_members;
   document.getElementById('saveJoinCodeBtn').addEventListener('click', ()=>saveJoinCode(gid));
@@ -1031,6 +1049,13 @@ async function renderReassignRows(gid, game, nameMap, opts, page){
     showBanner('Catch reassigned.');
     await renderReassignRows(gid, game, nameMap, opts, page);
   };
+}
+
+async function saveGameStatus(gid){
+  const status = document.getElementById('setStatus').value;
+  const { error } = await sb.from('games').update({ status }).eq('id', gid);
+  if(error) return showBanner('Could not save status: '+error.message, true);
+  showBanner('Game status saved.');
 }
 
 async function saveJoinCode(gid){
@@ -1392,6 +1417,7 @@ async function initCatchSubmit(){
   const role = await getMemberRole(gid, profile.id);
   if(!role){ showBanner('You are not a member of this game.', true); return; }
   if(role==='viewer'){ location.href=`game.html?id=${gid}`; return; }
+  if((game.status || 'active') !== 'active'){ location.href=`game.html?id=${gid}`; return; }
 
   document.getElementById('csBack').href = `game.html?id=${gid}`;
   document.getElementById('csTitle').textContent = 'Submit a catch \u2014 ' + game.name;
@@ -1476,6 +1502,7 @@ function convertLength(val, fromUnit, toUnit){
 async function handleCatchSubmit(e, gid, game, myId){
   e.preventDefault();
   const error=(m)=>showBanner(m, true);
+  if((game.status || 'active') !== 'active') return error('This game is not accepting new catches right now.');
   const sel = document.getElementById('speciesSelect').value;
   const otherName = document.getElementById('otherName').value;
   if(!sel) return error('Pick a species.');
