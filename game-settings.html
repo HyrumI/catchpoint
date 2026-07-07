@@ -55,6 +55,22 @@
       <!-- ============ GAME SETTINGS: catch fields + leaderboard columns ============ -->
       <div id="panel-game" class="tab-panel">
         <section class="section" style="margin-top:12px;">
+          <h2 style="margin-top:0;">Game status</h2>
+          <p class="small">Controls whether players can submit new catches. Existing catches stay viewable in every state.</p>
+          <div style="display:grid; gap:10px;">
+            <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;">
+              Status
+              <select id="setStatus" style="width:auto;">
+                <option value="active">Active — catches allowed</option>
+                <option value="paused">Paused — entry temporarily blocked</option>
+                <option value="ended">Ended — game closed</option>
+              </select>
+            </label>
+            <div><button id="saveStatusBtn" class="btn" type="button">Save status</button></div>
+          </div>
+        </section>
+
+        <section class="section" style="margin-top:12px;">
           <h2 style="margin-top:0;">Catch fields</h2>
           <p class="small">Choose which fields anglers must fill in, and the units shown.</p>
           <div style="display:grid; gap:10px;">
