@@ -177,7 +177,8 @@ function computeGameScores(game, catches){
 
   const perPlayer = {};
   for(const c of catches){
-    const sp = c.species || {};
+    if(!c.species) continue;                          // orphaned (species removed) -> unscored until reassigned
+    const sp = c.species;
     if(c.status && c.status!=='approved') continue;  // challenged / removed-by-vote -> out of stats
     if(sp.status==='rejected') continue;             // rejected species -> out of stats
     const u = c.user_id;
@@ -983,6 +984,7 @@ async function renderReassignRows(gid, game, nameMap, opts, page){
   let query = sb.from('catches')
     .select('id, user_id, weight, length, bait, location, caught_at, species_id, species(id, name, status), catch_photos(url)', { count:'exact' })
     .eq('game_id', gid)
+    .order('species_id', { ascending: true, nullsFirst: true })  // orphaned (no species) surface first
     .order('caught_at', { ascending: false })
     .range(from, to);
 
@@ -1008,8 +1010,11 @@ async function renderReassignRows(gid, game, nameMap, opts, page){
   listHost.innerHTML='';
   const frag=document.createDocumentFragment();
   cs.forEach(c=>{
-    const sp = c.species || {};
-    const rej = sp.status==='rejected';
+    const sp = c.species;
+    const orphaned = !sp;
+    const rej = sp && sp.status==='rejected';
+    const flag = orphaned ? '<span class="muted">(no species \u2014 needs reassignment)</span>'
+               : rej      ? '<span class="muted">(rejected)</span>' : '';
     const path = c.catch_photos?.[0]?.url; const url = path ? urlMap[path] : null;
     const parts=[];
     parts.push(c.weight != null ? `${c.weight} ${game.weight_unit}` : 'NA');
@@ -1020,13 +1025,17 @@ async function renderReassignRows(gid, game, nameMap, opts, page){
       <div class="ex-left" style="flex:1;">
         ${url?`<img class="ex-avatar" style="width:64px;height:64px;" src="${url}" alt="catch"/>`:''}
         <div>
-          <div><strong>${esc(sp.name||'?')}</strong> ${rej?'<span class="muted">(rejected)</span>':''}</div>
+          <div><strong>${esc((sp&&sp.name)||'?')}</strong> ${flag}</div>
           <div class="muted small">@${esc(nameMap[c.user_id]||'?')}${meta?' \u00b7 '+meta:''}</div>
           <div class="muted small">${formatTime(c.caught_at)}</div>
         </div>
       </div>
       <div class="row" style="gap:8px;">
-        <select data-reassign="${c.id}"><option value="">reassign to\u2026</option>${opts}</select>
+        <select data-reassign="${c.id}">
+          <option value="">reassign to\u2026</option>
+          ${opts}
+          <option value="__remove__">\u2014 Remove from game</option>
+        </select>
         <button class="btn" data-savereassign="${c.id}">Save</button>
       </div>`;
     frag.appendChild(row);
@@ -1043,7 +1052,19 @@ async function renderReassignRows(gid, game, nameMap, opts, page){
     const cid = btn.getAttribute('data-savereassign');
     const select = listHost.querySelector(`select[data-reassign="${cid}"]`);
     const newSid = select.value;
-    if(!newSid) return showBanner('Pick a species to reassign to.', true);
+    if(!newSid) return showBanner('Pick a species to reassign to, or remove the catch.', true);
+    if(newSid === '__remove__'){
+      if(!confirm('Remove this catch from the game entirely? This deletes the catch and its photo and cannot be undone.')) return;
+      btn.disabled = true;
+      const { data: photos } = await sb.from('catch_photos').select('url').eq('catch_id', cid);
+      const paths = (photos||[]).map(p=>p.url).filter(Boolean);
+      if(paths.length) await sb.storage.from('catch-photos').remove(paths);
+      const { error } = await sb.from('catches').delete().eq('id', cid);
+      if(error){ btn.disabled=false; return showBanner('Could not remove catch: '+error.message, true); }
+      showBanner('Catch removed from the game.');
+      await renderReassignRows(gid, game, nameMap, opts, page);
+      return;
+    }
     const { error } = await sb.from('catches').update({ species_id:newSid }).eq('id', cid);
     if(error) return showBanner('Could not reassign: '+error.message, true);
     showBanner('Catch reassigned.');
@@ -1144,7 +1165,7 @@ async function renderSpeciesEditor(gid){
         ${retired
           ? `<button class="btn btn-ghost" data-unretire="${s.id}">Un-retire</button>`
           : `<button class="btn" data-save="${s.id}">Save</button>
-             <button class="btn btn-danger" data-retire="${s.id}">Retire</button>`}
+             <button class="btn btn-danger" data-remove="${s.id}">Remove</button>`}
       </div>`;
     frag.appendChild(row);
   });
@@ -1152,7 +1173,7 @@ async function renderSpeciesEditor(gid){
 
   host.onclick = async (e)=>{
     const save = e.target.closest('button[data-save]');
-    const retire = e.target.closest('button[data-retire]');
+    const remove = e.target.closest('button[data-remove]');
     const unretire = e.target.closest('button[data-unretire]');
     if(save){
       const id = save.getAttribute('data-save');
@@ -1162,11 +1183,17 @@ async function renderSpeciesEditor(gid){
       const { error } = await sb.from('species').update({ points:pts }).eq('id', id);
       if(error) return showBanner('Could not save: '+error.message, true);
       showBanner('Saved.');
-    } else if(retire){
-      const id = retire.getAttribute('data-retire');
-      if(!confirm('Retire this species? It stops being selectable and counts as 0 points. Existing catches stay.')) return;
-      const { error } = await sb.from('species').update({ status:'retired', points:0 }).eq('id', id);
-      if(error) return showBanner('Could not retire: '+error.message, true);
+    } else if(remove){
+      const id = remove.getAttribute('data-remove');
+      const { count } = await sb.from('catches')
+        .select('id', { count:'exact', head:true }).eq('species_id', id);
+      const msg = count
+        ? `Remove this species? Its ${count} catch${count===1?'':'es'} will move to the Reassign pool (unscored until reassigned).`
+        : 'Remove this species? It has no catches and will be deleted.';
+      if(!confirm(msg)) return;
+      const { error } = await sb.from('species').delete().eq('id', id);
+      if(error) return showBanner('Could not remove species: '+error.message, true);
+      showBanner('Species removed.');
       await renderSpeciesEditor(gid);
     } else if(unretire){
       const id = unretire.getAttribute('data-unretire');
