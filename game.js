@@ -825,6 +825,88 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page, isSe
 // ============================================================
 // Owner settings page
 // ============================================================
+
+// CP-36: field descriptors for the two form tabs. [elementId, type, games-column]
+const GAME_FIELDS = [
+  ['setStatus',        'value',    'status'],
+  ['setWeightRequired','checked',  'weight_required'],
+  ['setWeightUnit',    'value',    'weight_unit'],
+  ['setLengthRequired','checked',  'length_required'],
+  ['setLengthUnit',    'value',    'length_unit'],
+  ['setShowSpecies',   'checked',  'show_species_count'],
+  ['setShowTotal',     'checked',  'show_total_catches'],
+  ['setShowBiggest',   'checked',  'show_biggest_fish'],
+  ['setJoinCode',      'joincode', 'join_code'],
+  ['setCodeVisible',   'checked',  'code_visible_to_members'],
+];
+const BONUS_FIELDS = [
+  ['setFirstCatch',  'int',   'first_catch_bonus'],
+  ['setRecordBonus', 'int',   'record_bonus'],
+  ['setRecordMargin','float', 'record_margin'],
+];
+
+function readField(id, type){
+  const el = document.getElementById(id);
+  if(type==='checked')  return el.checked;
+  if(type==='int')    { const n = parseInt(el.value, 10);  return Number.isFinite(n) ? n : null; }
+  if(type==='float')  { const n = parseFloat(el.value);    return Number.isFinite(n) ? n : null; }
+  if(type==='joincode') return el.value.trim() || null;
+  return el.value;
+}
+function writeField(id, type, val){
+  const el = document.getElementById(id);
+  if(type==='checked') el.checked = !!val;
+  else el.value = (val == null ? '' : val);
+}
+
+function gameTabDirty(saved){
+  return GAME_FIELDS.some(([id,t,col])=> readField(id,t) !== saved[col]);
+}
+function catchTabDirty(saved, savedPoints){
+  if(BONUS_FIELDS.some(([id,t,col])=> readField(id,t) !== saved[col])) return true;
+  return [...document.querySelectorAll('input[data-points]')].some(inp=>{
+    const v = parseInt(inp.value, 10);
+    return Number.isFinite(v) && v !== savedPoints[inp.getAttribute('data-points')];
+  });
+}
+
+async function saveGameTab(gid, saved){
+  const update = {};
+  GAME_FIELDS.forEach(([id,t,col])=>{ const v = readField(id,t); if(v !== saved[col]) update[col] = v; });
+  if(!Object.keys(update).length) return true;
+  const { error } = await sb.from('games').update(update).eq('id', gid);
+  if(error){ showBanner('Could not save changes: '+error.message, true); return false; }
+  Object.assign(saved, update);
+  showBanner('Changes saved.');
+  return true;
+}
+
+async function saveCatchTab(gid, saved, savedPoints){
+  for(const [id,t] of BONUS_FIELDS){
+    if(readField(id,t) === null) return (showBanner('Bonus values must be numbers.', true), false);
+  }
+  const update = {};
+  BONUS_FIELDS.forEach(([id,t,col])=>{ const v = readField(id,t); if(v !== saved[col]) update[col] = v; });
+  const pointChanges = [];
+  document.querySelectorAll('input[data-points]').forEach(inp=>{
+    const sid = inp.getAttribute('data-points');
+    const v = parseInt(inp.value, 10);
+    if(Number.isFinite(v) && v !== savedPoints[sid]) pointChanges.push({ sid, points:v });
+  });
+  if(Object.keys(update).length){
+    const { error } = await sb.from('games').update(update).eq('id', gid);
+    if(error){ showBanner('Could not save bonus rules: '+error.message, true); return false; }
+    Object.assign(saved, update);
+  }
+  for(const pc of pointChanges){
+    const { error } = await sb.from('species').update({ points:pc.points }).eq('id', pc.sid);
+    if(error){ showBanner('Could not save species points: '+error.message, true); return false; }
+    savedPoints[pc.sid] = pc.points;
+  }
+  showBanner('Changes saved.');
+  return true;
+}
+
 async function initGameSettings(){
   const profile = await requireProfile(); if(!profile) return;
   fillTopbar(profile, { nameId:'gsName', userId:'gsUser', avatarId:'gsAvatar' });
@@ -839,33 +921,64 @@ async function initGameSettings(){
   document.getElementById('gsBack').href = `game.html?id=${gid}`;
   document.getElementById('gsTitle').textContent = game.name + ' \u2014 settings';
 
-  document.getElementById('setFirstCatch').value = game.first_catch_bonus;
-  document.getElementById('setRecordBonus').value = game.record_bonus;
-  document.getElementById('setRecordMargin').value = game.record_margin;
-  document.getElementById('saveBonusBtn').addEventListener('click', ()=>saveBonusSettings(gid));
+  // ---- populate all form fields ----
+  document.getElementById('setStatus').value           = game.status || 'active';
+  document.getElementById('setWeightRequired').checked  = game.weight_required;
+  document.getElementById('setWeightUnit').value        = game.weight_unit;
+  document.getElementById('setLengthRequired').checked  = game.length_required;
+  document.getElementById('setLengthUnit').value        = game.length_unit;
+  document.getElementById('setShowSpecies').checked     = game.show_species_count;
+  document.getElementById('setShowTotal').checked       = game.show_total_catches;
+  document.getElementById('setShowBiggest').checked     = game.show_biggest_fish;
+  document.getElementById('setJoinCode').value          = game.join_code || '';
+  document.getElementById('setCodeVisible').checked     = !!game.code_visible_to_members;
+  document.getElementById('setFirstCatch').value        = game.first_catch_bonus;
+  document.getElementById('setRecordBonus').value       = game.record_bonus;
+  document.getElementById('setRecordMargin').value      = game.record_margin;
 
-  document.getElementById('setWeightRequired').checked = game.weight_required;
-  document.getElementById('setWeightUnit').value = game.weight_unit;
-  document.getElementById('setLengthRequired').checked = game.length_required;
-  document.getElementById('setLengthUnit').value = game.length_unit;
-  document.getElementById('saveFieldsBtn').addEventListener('click', ()=>saveCatchFields(gid));
+  // ---- CP-36: one Save button per form tab, with dirty tracking ----
+  const saved = {};
+  [...GAME_FIELDS, ...BONUS_FIELDS].forEach(([id,t,col])=>{ saved[col] = readField(id,t); });
+  let savedPoints = {};  // speciesId -> last-saved points
 
-  document.getElementById('setShowSpecies').checked = game.show_species_count;
-  document.getElementById('setShowTotal').checked = game.show_total_catches;
-  document.getElementById('setShowBiggest').checked = game.show_biggest_fish;
-  document.getElementById('saveLeaderboardBtn').addEventListener('click', ()=>saveLeaderboardSettings(gid));
+  const saveGameBtn  = document.getElementById('saveGameBtn');
+  const saveCatchBtn = document.getElementById('saveCatchBtn');
+  const refreshDirty = ()=>{
+    saveGameBtn.disabled  = !gameTabDirty(saved);
+    saveCatchBtn.disabled = !catchTabDirty(saved, savedPoints);
+  };
+  ['panel-game','panel-catch'].forEach(pid=>{
+    const p = document.getElementById(pid);
+    p.addEventListener('input',  refreshDirty);
+    p.addEventListener('change', refreshDirty);
+  });
+  saveGameBtn.addEventListener('click',  async ()=>{ saveGameBtn.disabled = true;  await saveGameTab(gid, saved);               refreshDirty(); });
+  saveCatchBtn.addEventListener('click', async ()=>{ saveCatchBtn.disabled = true; await saveCatchTab(gid, saved, savedPoints); refreshDirty(); });
 
-  document.getElementById('setStatus').value = game.status || 'active';
-  document.getElementById('saveStatusBtn').addEventListener('click', ()=>saveGameStatus(gid));
+  const afterSpeciesRender = (species)=>{
+    savedPoints = {};
+    species.forEach(s=>{ savedPoints[s.id] = s.points; });
+    refreshDirty();
+  };
+  const refreshSpecies = ()=> renderSpeciesEditor(gid, afterSpeciesRender);
+  document.getElementById('addSpeciesBtn').addEventListener('click', async ()=>{
+    if(await addSpecies(gid)) await refreshSpecies();
+  });
 
-  document.getElementById('setJoinCode').value = game.join_code || '';
-  document.getElementById('setCodeVisible').checked = !!game.code_visible_to_members;
-  document.getElementById('saveJoinCodeBtn').addEventListener('click', ()=>saveJoinCode(gid));
-  document.getElementById('saveCodeVisibleBtn').addEventListener('click', ()=>saveCodeVisible(gid));
+  // warn on tab switch / page leave with unsaved changes
+  const anyDirty = ()=> gameTabDirty(saved) || catchTabDirty(saved, savedPoints);
+  window.settingsCanLeaveTab = (cur)=>{
+    const dirty = (cur==='game' && gameTabDirty(saved)) || (cur==='catch' && catchTabDirty(saved, savedPoints));
+    if(!dirty) return true;
+    if(!confirm('You have unsaved changes in this tab. Discard them?')) return false;
+    [...GAME_FIELDS, ...BONUS_FIELDS].forEach(([id,t,col])=> writeField(id,t,saved[col]));
+    refreshSpecies();
+    refreshDirty();
+    return true;
+  };
+  window.addEventListener('beforeunload', (e)=>{ if(anyDirty()){ e.preventDefault(); e.returnValue=''; } });
 
-  document.getElementById('addSpeciesBtn').addEventListener('click', ()=>addSpecies(gid));
-
-  await renderSpeciesEditor(gid);
+  await refreshSpecies();
   await renderPendingSpecies(gid);
   await renderValuationRequests(gid);
   await renderReassignCatches(gid, game);
@@ -929,7 +1042,13 @@ function showSettingsTab(name){
 
 function setupSettingsTabs(pending){
   document.querySelectorAll('.tab').forEach(t=>{
-    t.addEventListener('click', ()=> showSettingsTab(t.getAttribute('data-tab')));
+    t.addEventListener('click', ()=>{
+      const cur  = document.querySelector('.tab.active')?.getAttribute('data-tab');
+      const next = t.getAttribute('data-tab');
+      // guard against leaving a form tab with unsaved changes (CP-36)
+      if(cur && cur !== next && window.settingsCanLeaveTab && !window.settingsCanLeaveTab(cur)) return;
+      showSettingsTab(next);
+    });
   });
   // default: Catch Assignment if there are decisions waiting, else Game Settings
   showSettingsTab(pending > 0 ? 'assign' : 'game');
@@ -1072,76 +1191,23 @@ async function renderReassignRows(gid, game, nameMap, opts, page){
   };
 }
 
-async function saveGameStatus(gid){
-  const status = document.getElementById('setStatus').value;
-  const { error } = await sb.from('games').update({ status }).eq('id', gid);
-  if(error) return showBanner('Could not save status: '+error.message, true);
-  showBanner('Game status saved.');
-}
-
-async function saveJoinCode(gid){
-  const code = document.getElementById('setJoinCode').value.trim();
-  const { error } = await sb.from('games').update({ join_code: code || null }).eq('id', gid);
-  if(error) return showBanner('Could not save join code: '+error.message, true);
-  showBanner('Join code saved.');
-}
-
-async function saveCodeVisible(gid){
-  const visible = document.getElementById('setCodeVisible').checked;
-  const { error } = await sb.from('games').update({ code_visible_to_members: visible }).eq('id', gid);
-  if(error) return showBanner('Could not save visibility: '+error.message, true);
-  showBanner('Visibility saved.');
-}
-
-async function saveBonusSettings(gid){
-  const fc = intVal('setFirstCatch', 0);
-  const rb = intVal('setRecordBonus', 0);
-  const rm = floatVal('setRecordMargin', 0);
-  const { error } = await sb.from('games')
-    .update({ first_catch_bonus:fc, record_bonus:rb, record_margin:rm }).eq('id', gid);
-  if(error) return showBanner('Could not save settings: '+error.message, true);
-  showBanner('Bonus settings saved.');
-}
-
-async function saveCatchFields(gid){
-  const update = {
-    weight_required: document.getElementById('setWeightRequired').checked,
-    weight_unit:     document.getElementById('setWeightUnit').value,
-    length_required: document.getElementById('setLengthRequired').checked,
-    length_unit:     document.getElementById('setLengthUnit').value
-  };
-  const { error } = await sb.from('games').update(update).eq('id', gid);
-  if(error) return showBanner('Could not save catch fields: '+error.message, true);
-  showBanner('Catch field settings saved.');
-}
-
-async function saveLeaderboardSettings(gid){
-  const update = {
-    show_species_count: document.getElementById('setShowSpecies').checked,
-    show_total_catches: document.getElementById('setShowTotal').checked,
-    show_biggest_fish:  document.getElementById('setShowBiggest').checked
-  };
-  const { error } = await sb.from('games').update(update).eq('id', gid);
-  if(error) return showBanner('Could not save leaderboard settings: '+error.message, true);
-  showBanner('Leaderboard settings saved.');
-}
-
 async function addSpecies(gid){
   const name = txt('newSpeciesName');
   const points = intVal('newSpeciesPoints', 0);
-  if(!name) return showBanner('Enter a species name.', true);
+  if(!name){ showBanner('Enter a species name.', true); return false; }
   const { error } = await sb.from('species').insert({ game_id:gid, name, points, status:'active' });
   if(error){
-    if(error.code==='23505') return showBanner('A species with that name already exists in this game.', true);
-    return showBanner('Could not add species: '+error.message, true);
+    if(error.code==='23505') showBanner('A species with that name already exists in this game.', true);
+    else showBanner('Could not add species: '+error.message, true);
+    return false;
   }
   document.getElementById('newSpeciesName').value='';
   document.getElementById('newSpeciesPoints').value='0';
   showBanner('Added '+name+'.');
-  await renderSpeciesEditor(gid);
+  return true;
 }
 
-async function renderSpeciesEditor(gid){
+async function renderSpeciesEditor(gid, afterRender){
   const host = document.getElementById('speciesEditor'); if(!host) return;
   host.innerHTML='';
   const { data: species, error } = await sb.from('species')
@@ -1149,7 +1215,9 @@ async function renderSpeciesEditor(gid){
     .order('status').order('name');
   if(error){ showBanner('Could not load species: '+error.message, true); return; }
   if(!species || species.length===0){
-    host.innerHTML='<div class="muted">No species yet. Add one above.</div>'; return;
+    host.innerHTML='<div class="muted">No species yet. Add one above.</div>';
+    afterRender?.([]);
+    return;
   }
   const frag=document.createDocumentFragment();
   species.forEach(s=>{
@@ -1164,26 +1232,17 @@ async function renderSpeciesEditor(gid){
         <input type="number" step="1" value="${s.points}" data-points="${s.id}" style="width:90px;" ${retired?'disabled':''}/>
         ${retired
           ? `<button class="btn btn-ghost" data-unretire="${s.id}">Un-retire</button>`
-          : `<button class="btn" data-save="${s.id}">Save</button>
-             <button class="btn btn-danger" data-remove="${s.id}">Remove</button>`}
+          : `<button class="btn btn-danger" data-remove="${s.id}">Remove</button>`}
       </div>`;
     frag.appendChild(row);
   });
   host.appendChild(frag);
+  afterRender?.(species);
 
   host.onclick = async (e)=>{
-    const save = e.target.closest('button[data-save]');
     const remove = e.target.closest('button[data-remove]');
     const unretire = e.target.closest('button[data-unretire]');
-    if(save){
-      const id = save.getAttribute('data-save');
-      const inp = host.querySelector(`input[data-points="${id}"]`);
-      const pts = parseInt(inp.value, 10);
-      if(!Number.isFinite(pts)) return showBanner('Points must be a number.', true);
-      const { error } = await sb.from('species').update({ points:pts }).eq('id', id);
-      if(error) return showBanner('Could not save: '+error.message, true);
-      showBanner('Saved.');
-    } else if(remove){
+    if(remove){
       const id = remove.getAttribute('data-remove');
       const { count } = await sb.from('catches')
         .select('id', { count:'exact', head:true }).eq('species_id', id);
@@ -1194,12 +1253,12 @@ async function renderSpeciesEditor(gid){
       const { error } = await sb.from('species').delete().eq('id', id);
       if(error) return showBanner('Could not remove species: '+error.message, true);
       showBanner('Species removed.');
-      await renderSpeciesEditor(gid);
+      await renderSpeciesEditor(gid, afterRender);
     } else if(unretire){
       const id = unretire.getAttribute('data-unretire');
       const { error } = await sb.from('species').update({ status:'active' }).eq('id', id);
       if(error) return showBanner('Could not un-retire: '+error.message, true);
-      await renderSpeciesEditor(gid);
+      await renderSpeciesEditor(gid, afterRender);
     }
   };
 }
