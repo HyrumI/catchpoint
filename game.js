@@ -552,59 +552,35 @@ async function renderGameCarousel(gid, game, scoreCatches, scores){
   initCarousel(cr);
 }
 
-async function renderPlayerCarousel(gid, game, scoreCatches, scores, targetId, myId, isSelf){
+// CP-39: the photo wheel shows only this player's favorited catches, falling
+// back to their most recent catches (with photos) so it's never blank.
+async function renderPlayerCarousel(gid, game, targetId){
   const host = document.getElementById('plCarousel'); if(!host) return;
-  const { breakdown } = scores;
 
-  const tagMap = {};
-  const biggestId = scores.perPlayer[targetId]?.biggest?.id;
-  if(biggestId) (tagMap[biggestId] = tagMap[biggestId]||[]).push('Biggest');
+  const hasPhoto = c => !!(c.catch_photos||[])[0]?.url;
+  const { data: favs } = await sb.from('catches')
+    .select('id, caught_at, species(name), catch_photos(url)')
+    .eq('game_id', gid).eq('user_id', targetId).eq('is_favorite', true)
+    .order('caught_at', { ascending: false });
 
-  for(const c of scoreCatches){
-    if(c.user_id !== targetId) continue;
-    const b = breakdown[c.id]; if(!b) continue;
-    if(b.firstCatch  > 0) (tagMap[c.id] = tagMap[c.id]||[]).push('First');
-    if(b.isCurrentRecord) (tagMap[c.id] = tagMap[c.id]||[]).push('Record');
+  let items = (favs||[]).filter(hasPhoto);
+  let isFallback = false;
+  if(!items.length){
+    const { data: recent } = await sb.from('catches')
+      .select('id, caught_at, species(name), catch_photos(url)')
+      .eq('game_id', gid).eq('user_id', targetId)
+      .order('caught_at', { ascending: false }).limit(12);
+    items = (recent||[]).filter(hasPhoto).slice(0, 6);
+    isFallback = true;
   }
-  const highlightIds = Object.keys(tagMap);
-
-  const [highlightRes, favRes] = await Promise.all([
-    highlightIds.length
-      ? sb.from('catches').select('id, species(name), catch_photos(url)').in('id', highlightIds)
-      : Promise.resolve({ data: [] }),
-    isSelf
-      ? sb.from('favorites').select('catch_id, catches(id, species(name), catch_photos(url))').eq('user_id', myId).eq('game_id', gid)
-      : Promise.resolve({ data: [] })
-  ]);
-
-  const photoData = {};
-  (highlightRes.data||[]).forEach(c=>{ photoData[c.id]=c; });
-
-  for(const row of (favRes.data||[])){
-    const c = row.catches; if(!c) continue;
-    if(!photoData[c.id]) photoData[c.id] = c;
-    if(!tagMap[c.id]) tagMap[c.id] = [];
-    if(!tagMap[c.id].includes('★')) tagMap[c.id].push('★');
-  }
-
-  const items = Object.keys(tagMap).map(id=>{
-    const c = photoData[id]||{};
-    const photo = (c.catch_photos||[])[0]?.url||null;
-    return { id, tags: tagMap[id], photo, species: c.species?.name||'?' };
-  }).filter(i=>i.photo);
 
   if(!items.length){ host.innerHTML=''; return; }
 
-  const urlMap = await signedUrls(items.map(i=>i.photo));
-
-  const cards = items.map(item=>{
-    const url = urlMap[item.photo]||'';
-    const mainTags = item.tags.filter(t=>t!=='★');
-    const hasFav   = item.tags.includes('★');
-    let label;
-    if(mainTags.length) label = (hasFav?'★ ':'') + mainTags.join(' & ') + ` – ${item.species}`;
-    else                label = `★ ${item.species}`;
-    return `<div class="carousel-card" data-catch="${item.id}">
+  const urlMap = await signedUrls(items.map(c=>(c.catch_photos||[])[0].url));
+  const cards = items.map(c=>{
+    const url = urlMap[(c.catch_photos||[])[0].url] || '';
+    const label = (isFallback ? '' : '★ ') + (c.species?.name || '?');
+    return `<div class="carousel-card" data-catch="${c.id}">
       ${url?`<img src="${url}" alt=""/>`:''}
       <div class="carousel-label">${esc(label)}</div>
     </div>`;
@@ -692,7 +668,7 @@ async function initPlayer(){
   });
 
   await Promise.all([
-    renderPlayerCarousel(gid, game, scoreCatches||[], scores, targetId, profile.id, isSelf),
+    renderPlayerCarousel(gid, game, targetId),
     rerender(0)
   ]);
 }
@@ -709,7 +685,7 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page, isSe
   const sortBy = document.getElementById('plFilterSort')?.value || 'date';
 
   let query = sb.from('catches')
-    .select('id, user_id, weight, length, bait, location, caught_at, time_manual, status, species(id, name, points, status), catch_photos(url)', { count: 'exact' })
+    .select('id, user_id, weight, length, bait, location, caught_at, time_manual, status, is_favorite, species(id, name, points, status), catch_photos(url)', { count: 'exact' })
     .eq('game_id', gid).eq('user_id', targetId)
     .order(sortBy === 'weight' ? 'weight' : 'caught_at', { ascending: false, nullsFirst: false })
     .range(from, to);
@@ -764,7 +740,8 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page, isSe
           : `<button class="btn btn-ghost" data-appeal="${sp.id}">Appeal (once)</button>`;
       }
       const editLink = `<a class="btn btn-ghost" href="catch-edit.html?id=${gid}&catch=${c.id}">Edit</a>`;
-      selfCtl = [editLink, valuationCtl, appealCtl].filter(Boolean).join(' ');
+      const favBtn = `<button class="btn btn-ghost" data-fav="${c.id}" data-on="${c.is_favorite?1:0}">${c.is_favorite?'★ Favorited':'☆ Favorite'}</button>`;
+      selfCtl = [editLink, favBtn, valuationCtl, appealCtl].filter(Boolean).join(' ');
     }
 
     const parts=[];
@@ -795,9 +772,20 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page, isSe
   }
 
   host.onclick = async (e)=>{
+    const favBtn = e.target.closest('button[data-fav]');
     const reqBtn = e.target.closest('button[data-request]');
     const appealBtn = e.target.closest('button[data-appeal]');
     const challengeBtn = e.target.closest('button[data-challenge]');
+    if(favBtn){
+      const cid = favBtn.getAttribute('data-fav');
+      const next = favBtn.getAttribute('data-on') !== '1';
+      favBtn.disabled = true;
+      const { error } = await sb.from('catches').update({ is_favorite: next }).eq('id', cid);
+      if(error){ favBtn.disabled=false; return showBanner('Could not update favorite: '+error.message, true); }
+      await renderPlayerCatches(gid, game, scores, targetId, myId, page, isSelf);
+      await renderPlayerCarousel(gid, game, targetId);
+      return;
+    }
     if(reqBtn){
       const sid = reqBtn.getAttribute('data-request');
       const { error } = await sb.from('species_requests').insert({ species_id: sid, game_id: gid, requested_by: myId, status:'pending' });
@@ -1433,7 +1421,6 @@ async function removePlayer(gid, userId){
     if(paths.length) await sb.storage.from('catch-photos').remove(paths);
     await sb.from('catches').delete().eq('game_id', gid).eq('user_id', userId);
   }
-  await sb.from('favorites').delete().eq('game_id', gid).eq('user_id', userId);
   const { error } = await sb.from('game_members').delete().eq('game_id', gid).eq('user_id', userId);
   if(error) showBanner('Could not remove player: '+error.message, true);
   else showBanner('Player removed.');
@@ -1678,13 +1665,11 @@ async function renderCatchDetail(gid, game, catchId, myId){
   const host=document.getElementById('catchDetail'); if(!host) return;
   host.innerHTML='<div class="muted">Loading\u2026</div>';
 
-  const [{ data: c, error }, { data: allCatches }, { data: mem }, { data: favRow }] = await Promise.all([
+  const [{ data: c, error }, { data: allCatches }, { data: mem }] = await Promise.all([
     sb.from('catches').select('id, user_id, weight, length, bait, location, caught_at, time_manual, status, species(id, name, points, status), catch_photos(id, url)').eq('id', catchId).single(),
     sb.from('catches').select('id, user_id, weight, caught_at, time_manual, status, species(id, status, points)').eq('game_id', gid),
-    sb.from('game_members').select('user_id').eq('game_id', gid),
-    sb.from('favorites').select('id').eq('user_id', myId).eq('catch_id', catchId).maybeSingle()
+    sb.from('game_members').select('user_id').eq('game_id', gid)
   ]);
-  const isFav = !!favRow;
   if(error || !c){ host.innerHTML=''; showBanner('Catch not found.', true); return; }
   const sp = c.species || {};
   const memberCount = (mem||[]).length;
@@ -1760,24 +1745,7 @@ async function renderCatchDetail(gid, game, catchId, myId){
     <div><strong style="font-size:1.2rem;">${esc(sp.name||'?')}</strong> ${catchLabel(c, sp, scores.breakdown[c.id])}</div>
     <div class="muted small" style="margin:4px 0;">by @${esc(angler.username||'?')}${meta?' \u00b7 '+meta:''} \u00b7 ${formatTime(c.caught_at)}</div>
     ${photosHtml}
-    <div style="margin-top:8px;">
-      <button id="cdFavBtn" class="btn btn-ghost">${isFav ? '&#9733; Favorited' : '&#9734; Favorite'}</button>
-    </div>
     <div style="margin-top:12px;">${challengeHtml}</div>`;
-
-  const favBtn = document.getElementById('cdFavBtn');
-  if(favBtn) favBtn.addEventListener('click', async ()=>{
-    favBtn.disabled = true;
-    if(isFav){
-      await sb.from('favorites').delete().eq('user_id', myId).eq('catch_id', catchId);
-    } else {
-      const { count } = await sb.from('favorites').select('id', { count:'exact', head:true }).eq('user_id', myId).eq('game_id', gid);
-      if(count >= 10){ favBtn.disabled=false; return showBanner('You can only have 10 favorites per game.', true); }
-      const { error: favErr } = await sb.from('favorites').insert({ user_id: myId, catch_id: catchId, game_id: gid });
-      if(favErr){ favBtn.disabled=false; return showBanner('Could not save favorite: ' + favErr.message, true); }
-    }
-    await renderCatchDetail(gid, game, catchId, myId);
-  });
 
   const openBtn=document.getElementById('cdOpenChallenge');
   if(openBtn) openBtn.addEventListener('click', ()=> openChallengeAndGo(gid, catchId));
