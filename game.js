@@ -13,7 +13,7 @@ function gameIdFromUrl(){ return new URLSearchParams(location.search).get('id');
 
 async function loadGame(id){
   const { data, error } = await sb.from('games')
-    .select('id, name, owner_id, has_password, status, first_catch_bonus, first_catch_enabled, record_bonus, record_enabled, record_margin, big_fish_enabled, big_fish_bonus, big_fish_threshold, weight_required, weight_unit, length_required, length_unit, show_species_count, show_total_catches, show_biggest_fish, join_code, code_visible_to_members, created_at')
+    .select('id, name, owner_id, has_password, status, background_url, first_catch_bonus, first_catch_enabled, record_bonus, record_enabled, record_margin, big_fish_enabled, big_fish_bonus, big_fish_threshold, weight_required, weight_unit, length_required, length_unit, show_species_count, show_total_catches, show_biggest_fish, join_code, code_visible_to_members, created_at')
     .eq('id', id).single();
   if(error) return null;
   return data;
@@ -220,6 +220,12 @@ async function initGameView(){
   const role = await getMemberRole(gid, profile.id);
   if(!role){ showBanner('You are not a member of this game.', true); return; }
   const isViewer = role === 'viewer';
+
+  // CP-52: owner-set game background photo (full-page, behind a dark scrim)
+  if(game.background_url){
+    document.body.classList.add('has-game-bg');
+    document.body.style.setProperty('--game-bg', `url("${game.background_url}")`);
+  }
 
   document.getElementById('gameTitle').textContent = game.name;
   const ownerMap = await fetchUsernames([game.owner_id]);
@@ -937,6 +943,59 @@ async function saveCatchTab(gid, saved, savedPoints, savedThresholds){
   return true;
 }
 
+// Owner sets/removes a background photo for the game page. Immediate actions,
+// separate from the tab's dirty-tracked Save.
+function setupGameBackground(gid, game){
+  const input   = document.getElementById('gsBgInput');
+  const preview = document.getElementById('gsBgPreview');
+  const saveBtn = document.getElementById('gsBgSaveBtn');
+  const rmBtn   = document.getElementById('gsBgRemoveBtn');
+  if(!input || !saveBtn) return;
+
+  const showPreview = (url)=>{
+    if(url){ preview.src = url; preview.style.display=''; rmBtn.style.display=''; }
+    else   { preview.removeAttribute('src'); preview.style.display='none'; rmBtn.style.display='none'; }
+  };
+  showPreview(game.background_url || null);
+
+  input.addEventListener('change', async ()=>{
+    const f = input.files[0]; if(!f) return;
+    try{ preview.src = await fileToDataURL(f); preview.style.display=''; }catch{}
+  });
+
+  saveBtn.addEventListener('click', async ()=>{
+    const f = input.files[0];
+    if(!f) return showBanner('Choose an image first.', true);
+    saveBtn.disabled = true;
+    const compressed = await compressImage(f, 1600, 0.82);
+    const path = `${gid}.jpg`;
+    const up = await sb.storage.from('game-backgrounds').upload(path, compressed, { upsert:true, contentType:'image/jpeg' });
+    if(up.error){ saveBtn.disabled=false; return showBanner('Upload failed: '+up.error.message, true); }
+    const { data } = sb.storage.from('game-backgrounds').getPublicUrl(path);
+    const url = `${data.publicUrl}?t=${Date.now()}`;
+    const { error } = await sb.from('games').update({ background_url: url }).eq('id', gid);
+    saveBtn.disabled = false;
+    if(error) return showBanner('Could not save background: '+error.message, true);
+    game.background_url = url;
+    input.value = '';
+    showPreview(url);
+    showBanner('Background saved. It shows on the game page.');
+  });
+
+  rmBtn.addEventListener('click', async ()=>{
+    if(!confirm('Remove the game background photo?')) return;
+    rmBtn.disabled = true;
+    await sb.storage.from('game-backgrounds').remove([`${gid}.jpg`]);
+    const { error } = await sb.from('games').update({ background_url: null }).eq('id', gid);
+    rmBtn.disabled = false;
+    if(error) return showBanner('Could not remove background: '+error.message, true);
+    game.background_url = null;
+    input.value = '';
+    showPreview(null);
+    showBanner('Background removed.');
+  });
+}
+
 async function initGameSettings(){
   const profile = await requireProfile(); if(!profile) return;
   fillTopbar(profile, { nameId:'gsName', userId:'gsUser', avatarId:'gsAvatar' });
@@ -970,6 +1029,9 @@ async function initGameSettings(){
   document.getElementById('setBigFishEnabled').checked    = game.big_fish_enabled === true;
   document.getElementById('setBigFishBonus').value        = game.big_fish_bonus;
   document.getElementById('setBigFishThreshold').value    = game.big_fish_threshold ?? '';
+
+  // ---- Game background photo (immediate upload/remove, own controls) ----
+  setupGameBackground(gid, game);
 
   // ---- CP-36: one Save button per form tab, with dirty tracking ----
   const saved = {};
