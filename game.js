@@ -16,7 +16,16 @@ async function loadGame(id){
     .select('id, name, owner_id, has_password, status, background_url, first_catch_bonus, first_catch_enabled, record_bonus, record_enabled, record_margin, big_fish_enabled, big_fish_bonus, big_fish_threshold, weight_required, weight_unit, length_required, length_unit, show_species_count, show_total_catches, show_biggest_fish, join_code, code_visible_to_members, created_at')
     .eq('id', id).single();
   if(error) return null;
+  applyGameBg(data);
   return data;
+}
+
+// CP-52: owner-set game background photo (full-page, behind a dark scrim).
+// Applied on every in-game page since they all load through loadGame().
+function applyGameBg(game){
+  if(!game || !game.background_url) return;
+  document.body.classList.add('has-game-bg');
+  document.body.style.setProperty('--game-bg', `url("${game.background_url}")`);
 }
 
 async function getMemberRole(gameId, userId){
@@ -220,12 +229,6 @@ async function initGameView(){
   const role = await getMemberRole(gid, profile.id);
   if(!role){ showBanner('You are not a member of this game.', true); return; }
   const isViewer = role === 'viewer';
-
-  // CP-52: owner-set game background photo (full-page, behind a dark scrim)
-  if(game.background_url){
-    document.body.classList.add('has-game-bg');
-    document.body.style.setProperty('--game-bg', `url("${game.background_url}")`);
-  }
 
   document.getElementById('gameTitle').textContent = game.name;
   const ownerMap = await fetchUsernames([game.owner_id]);
