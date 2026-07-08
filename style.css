@@ -382,12 +382,12 @@ hr{ border:none; border-top:1px solid var(--line); margin:16px 0; }
    owner's game photo instead. */
 .brand-bg::before{
   content:""; position:fixed; inset:0; z-index:-1; pointer-events:none;
-  background:url(icon-512.png) no-repeat right -80px bottom -60px;
-  background-size:min(620px, 72vw);
-  opacity:.07;
+  background:url(icon-512.png) no-repeat right -230px bottom -230px;
+  background-size:min(920px, 120vw);
+  opacity:.08;
 }
 @media (max-width:560px){
-  .brand-bg::before{ background-position:right -40px bottom -30px; background-size:80vw; opacity:.06; }
+  .brand-bg::before{ background-position:right -120px bottom -120px; background-size:150vw; opacity:.07; }
 }
 
 /* Full-width primary action (e.g. auth submit) */
