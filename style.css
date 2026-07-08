@@ -382,12 +382,10 @@ hr{ border:none; border-top:1px solid var(--line); margin:16px 0; }
    owner's game photo instead. */
 .brand-bg::before{
   content:""; position:fixed; inset:0; z-index:-1; pointer-events:none;
-  background:url(icon-512.png) no-repeat right -230px bottom -230px;
-  background-size:min(920px, 120vw);
+  background:url(icon-512.png) no-repeat center center;
+  /* Square icon: fill the window on its smaller axis edge to edge. */
+  background-size:100vmin;
   opacity:.08;
-}
-@media (max-width:560px){
-  .brand-bg::before{ background-position:right -120px bottom -120px; background-size:150vw; opacity:.07; }
 }
 
 /* Owner-set game background photo: cover image + dark scrim for readability.
