@@ -377,5 +377,18 @@ hr{ border:none; border-top:1px solid var(--line); margin:16px 0; }
 /* Auth pages: brand sits above the title with breathing room */
 .auth-brand{ margin:2px 0 18px; }
 
+/* Branded backdrop — the CatchPoint bass as a soft wallpaper on non-game
+   pages (login, signup, home, profile, join, create). In-game pages use the
+   owner's game photo instead. */
+.brand-bg::before{
+  content:""; position:fixed; inset:0; z-index:-1; pointer-events:none;
+  background:url(icon-512.png) no-repeat right -80px bottom -60px;
+  background-size:min(620px, 72vw);
+  opacity:.07;
+}
+@media (max-width:560px){
+  .brand-bg::before{ background-position:right -40px bottom -30px; background-size:80vw; opacity:.06; }
+}
+
 /* Full-width primary action (e.g. auth submit) */
 .btn-block{ width:100%; }
