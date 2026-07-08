@@ -390,5 +390,21 @@ hr{ border:none; border-top:1px solid var(--line); margin:16px 0; }
   .brand-bg::before{ background-position:right -120px bottom -120px; background-size:150vw; opacity:.07; }
 }
 
+/* Owner-set game background photo: cover image + dark scrim for readability.
+   On these pages the cards are lightly frosted so the photo glows through. */
+.has-game-bg::before{
+  content:""; position:fixed; inset:0; z-index:-2; pointer-events:none;
+  background:var(--game-bg) center/cover no-repeat;
+}
+.has-game-bg::after{
+  content:""; position:fixed; inset:0; z-index:-1; pointer-events:none;
+  background:linear-gradient(180deg, rgba(8,8,10,.50), rgba(8,8,10,.72));
+}
+.has-game-bg .card{
+  background:linear-gradient(180deg, rgba(22,22,26,.80), rgba(15,15,18,.86));
+  backdrop-filter:blur(9px) saturate(120%);
+  -webkit-backdrop-filter:blur(9px) saturate(120%);
+}
+
 /* Full-width primary action (e.g. auth submit) */
 .btn-block{ width:100%; }
