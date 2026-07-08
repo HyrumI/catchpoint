@@ -63,11 +63,30 @@
         <button class="btn" type="submit">Save changes</button>
       </form>
     </div>
+
+    <div class="card" style="margin-top:16px;">
+      <h2 style="margin-top:0;">Notifications</h2>
+      <p class="muted small">Get push notifications on this device. On iPhone, add CatchPoint to your Home Screen and open it from there first.</p>
+      <div class="row" style="gap:10px; align-items:center; flex-wrap:wrap;">
+        <button id="notifEnableBtn" class="btn" type="button">Enable notifications on this device</button>
+        <span id="notifStatus" class="muted small"></span>
+      </div>
+      <div id="notifPrefs" style="display:grid; gap:10px; margin-top:14px;">
+        <p class="small" style="margin:0;">Notify me about:</p>
+        <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;"><input id="pref_challenged" type="checkbox" style="width:auto;"/> My catch is challenged</label>
+        <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;"><input id="pref_vote_needed" type="checkbox" style="width:auto;"/> A challenge needs my vote</label>
+        <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;"><input id="pref_records" type="checkbox" style="width:auto;"/> A new record is set (or my record is beaten)</label>
+        <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;"><input id="pref_new_catch" type="checkbox" style="width:auto;"/> A new catch is posted in my games</label>
+        <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;"><input id="pref_owner_review" type="checkbox" style="width:auto;"/> Owner: species/valuation items to review</label>
+        <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;"><input id="pref_my_submissions" type="checkbox" style="width:auto;"/> Decisions on my submissions</label>
+        <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;"><input id="pref_lead_loss" type="checkbox" style="width:auto;"/> I drop a spot on a leaderboard</label>
+      </div>
+    </div>
   </main>
 
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="supabase.js"></script>
   <script src="auth.js"></script>
-  <script>AuthPages.initProfilePage();</script>
+  <script>AuthPages.initProfilePage(); AuthPages.initNotifications();</script>
 </body>
 </html>

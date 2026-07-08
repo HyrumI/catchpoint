@@ -466,11 +466,99 @@ async function attemptJoin(game){
 // ============================================================
 // Exports
 // ============================================================
+// ============================================================
+// Notifications (CP-51) — push subscription + per-user preferences
+// ============================================================
+const VAPID_PUBLIC_KEY = 'BK6gvoRbBfiriDmHv0p6CkrvmSrq3fQYF0vTF3AcBEofgBGCkihvvHkic9MHwY-bNXvsDO4aubiDdCXRJtJ4bmM';
+const NOTIF_PREF_KEYS = ['challenged','vote_needed','records','new_catch','owner_review','my_submissions','lead_loss'];
+
+function urlBase64ToUint8Array(base64String){
+  const padding = '='.repeat((4 - base64String.length % 4) % 4);
+  const base64 = (base64String + padding).replace(/-/g,'+').replace(/_/g,'/');
+  const raw = atob(base64);
+  const arr = new Uint8Array(raw.length);
+  for(let i=0;i<raw.length;i++) arr[i] = raw.charCodeAt(i);
+  return arr;
+}
+
+async function initNotifications(){
+  const profile = await requireProfile(); if(!profile) return;
+  const statusEl  = document.getElementById('notifStatus');
+  const enableBtn = document.getElementById('notifEnableBtn');
+  const prefsWrap = document.getElementById('notifPrefs');
+
+  const supported = ('serviceWorker' in navigator) && ('PushManager' in window) && ('Notification' in window);
+  if(!supported){
+    if(statusEl)  statusEl.textContent = 'This browser can’t do push notifications. On iPhone, add CatchPoint to your Home Screen first, then open it from there.';
+    if(enableBtn) enableBtn.style.display = 'none';
+    if(prefsWrap) prefsWrap.style.opacity = '.5';
+    return;
+  }
+
+  // Load prefs; create a default row on first visit.
+  let { data: prefs } = await sb.from('notification_prefs').select('*').eq('user_id', profile.id).maybeSingle();
+  if(!prefs){
+    await sb.from('notification_prefs').insert({ user_id: profile.id });
+    ({ data: prefs } = await sb.from('notification_prefs').select('*').eq('user_id', profile.id).maybeSingle());
+  }
+  NOTIF_PREF_KEYS.forEach(k=>{
+    const el = document.getElementById('pref_'+k);
+    if(!el) return;
+    if(prefs) el.checked = prefs[k];
+    el.addEventListener('change', async ()=>{
+      const { error } = await sb.from('notification_prefs').update({ [k]: el.checked }).eq('user_id', profile.id);
+      if(error){ el.checked = !el.checked; showBanner('Could not save preference: '+error.message, true); }
+    });
+  });
+
+  const reg = await navigator.serviceWorker.ready.catch(()=>null);
+  const refreshState = async ()=>{
+    const sub = reg ? await reg.pushManager.getSubscription() : null;
+    const on  = !!sub && Notification.permission === 'granted';
+    if(statusEl) statusEl.textContent = on
+      ? 'Notifications are on for this device.'
+      : (Notification.permission === 'denied'
+          ? 'Notifications are blocked — turn them back on in your browser settings.'
+          : 'Notifications are off for this device.');
+    if(enableBtn) enableBtn.textContent = on ? 'Turn off on this device' : 'Enable notifications on this device';
+    if(prefsWrap) prefsWrap.style.opacity = on ? '1' : '.5';
+    enableBtn._on = on;
+  };
+  await refreshState();
+
+  enableBtn?.addEventListener('click', async ()=>{
+    enableBtn.disabled = true;
+    try{
+      if(enableBtn._on){
+        const sub = reg && await reg.pushManager.getSubscription();
+        if(sub){ await sb.from('push_subscriptions').delete().eq('endpoint', sub.endpoint); await sub.unsubscribe(); }
+      } else {
+        const perm = await Notification.requestPermission();
+        if(perm !== 'granted'){
+          showBanner('Notification permission was not granted.', true);
+        } else {
+          const sub  = await reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) });
+          const json = sub.toJSON();
+          const { error } = await sb.from('push_subscriptions').upsert(
+            { user_id: profile.id, endpoint: sub.endpoint, p256dh: json.keys.p256dh, auth: json.keys.auth },
+            { onConflict: 'endpoint' });
+          if(error) showBanner('Could not save subscription: '+error.message, true);
+        }
+      }
+    } catch(err){
+      showBanner('Could not update notifications: '+err.message, true);
+    }
+    await refreshState();
+    enableBtn.disabled = false;
+  });
+}
+
 window.AuthPages = {
   initLoginPage,
   initSignupPage,
   initHomePage,
   initProfilePage,
   initCreateGamePage,
-  initJoinGamesPage
+  initJoinGamesPage,
+  initNotifications
 };
