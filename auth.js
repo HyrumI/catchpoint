@@ -7,6 +7,22 @@
 // network. `sb` is the client created in supabase.js.
 // ============================================================
 
+// ---- PWA bootstrap: manifest wiring + service worker (runs on every page) ----
+(function initPWA(){
+  const head = document.head;
+  const add = (sel, make) => { if(!document.querySelector(sel)) head.appendChild(make()); };
+
+  add('link[rel="manifest"]',        () => Object.assign(document.createElement('link'), { rel:'manifest', href:'manifest.json' }));
+  add('link[rel="apple-touch-icon"]',() => Object.assign(document.createElement('link'), { rel:'apple-touch-icon', href:'apple-touch-icon.png' }));
+  add('meta[name="apple-mobile-web-app-capable"]',          () => Object.assign(document.createElement('meta'), { name:'apple-mobile-web-app-capable', content:'yes' }));
+  add('meta[name="apple-mobile-web-app-status-bar-style"]', () => Object.assign(document.createElement('meta'), { name:'apple-mobile-web-app-status-bar-style', content:'black-translucent' }));
+  add('meta[name="theme-color"]',    () => Object.assign(document.createElement('meta'), { name:'theme-color', content:'#0b1020' }));
+
+  if('serviceWorker' in navigator){
+    window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(()=>{}));
+  }
+})();
+
 // Blur number inputs on scroll so the wheel can't silently change their value.
 document.addEventListener('wheel', e=>{ if(e.target.type==='number') e.target.blur(); }, {passive:true});
 
