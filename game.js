@@ -448,6 +448,15 @@ async function renderSpeciesPublic(gid){
     .select('id, name, points').eq('game_id', gid).eq('status','active')
     .order('points', { ascending:false }).order('name');
   if(error){ showBanner('Could not load species: '+error.message, true); return; }
+  // CP-21: collapsible panel — toggle label reflects the count and open state
+  const n = species ? species.length : 0;
+  const panel = document.getElementById('speciesPanel');
+  const summary = document.getElementById('speciesSummary');
+  if(panel && summary){
+    const setLabel = ()=>{ summary.textContent = `${panel.open ? 'Hide' : 'Show'} species (${n})`; };
+    setLabel();
+    panel.addEventListener('toggle', setLabel);
+  }
   if(!species || species.length===0){
     host.innerHTML = '<div class="muted">No species set up yet.</div>'; return;
   }
