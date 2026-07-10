@@ -90,7 +90,7 @@ function catchLabel(c, sp, breakdownEntry){
 // `mine` = the viewer is the submitter; `isViewer` = read-only member (no actions).
 function catchAction(gid, c, ch, mine, isViewer){
   if(isViewer) return '';
-  if(ch && ch.status==='open') return `<a class="btn btn-ghost" href="catch.html?id=${gid}&catch=${c.id}">Vote</a>`;
+  if(ch && ch.status==='open') return `<button class="btn btn-ghost" data-open-catch="${c.id}">Vote</button>`;
   if(!ch && c.status==='approved' && !mine) return `<button class="btn btn-ghost" data-challenge="${c.id}">Challenge</button>`;
   return '';
 }
@@ -107,7 +107,8 @@ async function fetchChallengeMap(catchIds){
 async function openChallengeAndGo(gid, catchId){
   const { error } = await sb.rpc('open_challenge', { p_catch: catchId });
   if(error) return showBanner(error.message || 'Could not open challenge.', true);
-  location.href = `catch.html?id=${gid}&catch=${catchId}`;
+  _catchModalDirty = true;                 // feed/leaderboard refresh on modal close
+  await openCatchModal(gid, catchId);      // CP-23: show the vote UI in the modal
 }
 
 async function fetchProfiles(ids){
@@ -291,6 +292,11 @@ async function initGameView(){
 
   await refreshGameBoards(gid, game, profile.id, isViewer);
   await renderSpeciesPublic(gid);
+
+  // CP-23: refresh boards after a catch-modal action; auto-open on deep link
+  _catchModalRefresh = ()=> refreshGameBoards(gid, game, profile.id, isViewer);
+  const deepCatch = new URLSearchParams(location.search).get('catch');
+  if(deepCatch) openCatchModal(gid, deepCatch);
 }
 
 async function refreshGameBoards(gid, game, myId, isViewer){
@@ -435,9 +441,11 @@ async function renderFeed(gid, game, scores, myId, page, isViewer){
   host.onclick = async (e)=>{
     const btn = e.target.closest('button[data-challenge]');
     if(btn){ await openChallengeAndGo(gid, btn.getAttribute('data-challenge')); return; }
+    const voteBtn = e.target.closest('button[data-open-catch]');
+    if(voteBtn){ await openCatchModal(gid, voteBtn.getAttribute('data-open-catch')); return; }
     if(e.target.closest('.btn')) return;
     const row = e.target.closest('[data-catch]');
-    if(row) location.href = `catch.html?id=${gid}&catch=${row.getAttribute('data-catch')}`;
+    if(row) await openCatchModal(gid, row.getAttribute('data-catch'));
   };
 }
 
@@ -570,7 +578,7 @@ async function renderGameCarousel(gid, game, scoreCatches, scores){
   const cr = host.querySelector('.carousel');
   cr.addEventListener('click', e=>{
     const card = e.target.closest('[data-catch]');
-    if(card) location.href = `catch.html?id=${gid}&catch=${card.dataset.catch}`;
+    if(card) openCatchModal(gid, card.dataset.catch);
   });
   initCarousel(cr);
 }
@@ -614,7 +622,7 @@ async function renderPlayerCarousel(gid, game, targetId){
   const cr2 = host.querySelector('.carousel');
   cr2.addEventListener('click', e=>{
     const card = e.target.closest('[data-catch]');
-    if(card) location.href = `catch.html?id=${gid}&catch=${card.dataset.catch}`;
+    if(card) openCatchModal(gid, card.dataset.catch);
   });
   initCarousel(cr2);
 }
@@ -678,6 +686,7 @@ async function initPlayer(){
   }
 
   const rerender = (page)=> renderPlayerCatches(gid, game, scores, targetId, profile.id, page, isSelf);
+  _catchModalRefresh = ()=> rerender(0);   // CP-23: refresh list after a catch-modal action
   speciesSel?.addEventListener('change', ()=> rerender(0));
   document.getElementById('plFilterBait')?.addEventListener('input', ()=> rerender(0));
   document.getElementById('plFilterLocation')?.addEventListener('input', ()=> rerender(0));
@@ -827,9 +836,11 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page, isSe
       return;
     }
     if(challengeBtn){ await openChallengeAndGo(gid, challengeBtn.getAttribute('data-challenge')); return; }
+    const voteBtn = e.target.closest('button[data-open-catch]');
+    if(voteBtn){ await openCatchModal(gid, voteBtn.getAttribute('data-open-catch')); return; }
     if(e.target.closest('.btn')) return;
     const row = e.target.closest('[data-catch]');
-    if(row) location.href = `catch.html?id=${gid}&catch=${row.getAttribute('data-catch')}`;
+    if(row) await openCatchModal(gid, row.getAttribute('data-catch'));
   };
 }
 
@@ -1764,26 +1775,59 @@ async function handleCatchSubmit(e, gid, game, myId){
 }
 
 // ============================================================
-// Catch detail page (challenge / vote / defend)
+// Catch detail modal (challenge / vote / defend)  — CP-23
+// Replaces the old catch.html page. Opened wherever a catch is clickable;
+// catch.html now redirects to game.html?...&catch=<id> which auto-opens this.
 // ============================================================
-async function initCatchDetail(){
-  const profile = await requireProfile(); if(!profile) return;
-  fillTopbar(profile, { nameId:'cdName', userId:'cdUser', avatarId:'cdAvatar' });
-  document.getElementById('cdLogout').addEventListener('click', logout);
 
-  const qs=new URLSearchParams(location.search);
-  const gid=qs.get('id'); const catchId=qs.get('catch');
-  if(!gid || !catchId){ location.href='home.html'; return; }
+// Optional refresh hook: a page sets this so the underlying feed/leaderboard
+// re-renders after a mutating action (challenge/vote/resolve) when the modal closes.
+let _catchModalRefresh = null;
+let _catchModalDirty = false;
+
+function ensureCatchModal(){
+  let ov = document.getElementById('catchModal');
+  if(ov) return ov;
+  ov = document.createElement('div');
+  ov.id = 'catchModal'; ov.className = 'modal-overlay';
+  ov.innerHTML =
+    `<div class="modal-card" role="dialog" aria-modal="true" aria-label="Catch detail">
+       <button type="button" class="modal-close" aria-label="Close">✕</button>
+       <div id="catchModalBody"></div>
+     </div>`;
+  document.body.appendChild(ov);
+  ov.querySelector('.modal-close').addEventListener('click', closeCatchModal);
+  ov.addEventListener('click', (e)=>{ if(e.target===ov) closeCatchModal(); });
+  document.addEventListener('keydown', (e)=>{ if(e.key==='Escape' && ov.style.display==='flex') closeCatchModal(); });
+  return ov;
+}
+
+function closeCatchModal(){
+  const ov = document.getElementById('catchModal');
+  if(ov) ov.style.display='none';
+  document.body.classList.remove('modal-open');
+  const u = new URL(location.href);
+  if(u.searchParams.has('catch')){ u.searchParams.delete('catch'); history.replaceState(null,'',u); }
+  if(_catchModalDirty){ _catchModalDirty=false; if(typeof _catchModalRefresh==='function') _catchModalRefresh(); }
+}
+
+// Open the catch modal. Self-sufficient (loads profile + game) so any call site
+// only needs the game id + catch id.
+async function openCatchModal(gid, catchId){
+  const profile = await requireProfile(); if(!profile) return;
   const game = await loadGame(gid);
   if(!game){ showBanner('Game not found.', true); return; }
   if(!(await isMember(gid, profile.id))){ showBanner('You are not a member of this game.', true); return; }
-
-  document.getElementById('cdBack').href = `game.html?id=${gid}`;
+  const ov = ensureCatchModal();
+  document.getElementById('catchModalBody').innerHTML = '<div class="muted">Loading…</div>';
+  ov.style.display = 'flex';
+  document.body.classList.add('modal-open');
+  const u = new URL(location.href); u.searchParams.set('catch', catchId); history.replaceState(null,'',u);
   await renderCatchDetail(gid, game, catchId, profile.id);
 }
 
 async function renderCatchDetail(gid, game, catchId, myId){
-  const host=document.getElementById('catchDetail'); if(!host) return;
+  const host=document.getElementById('catchModalBody'); if(!host) return;
   host.innerHTML='<div class="muted">Loading\u2026</div>';
 
   const [{ data: c, error }, { data: allCatches }, { data: mem }] = await Promise.all([
@@ -1791,7 +1835,7 @@ async function renderCatchDetail(gid, game, catchId, myId){
     sb.from('catches').select('id, user_id, weight, caught_at, time_manual, status, species(id, status, points, big_fish_threshold)').eq('game_id', gid),
     sb.from('game_members').select('user_id').eq('game_id', gid)
   ]);
-  if(error || !c){ host.innerHTML=''; showBanner('Catch not found.', true); return; }
+  if(error || !c){ host.innerHTML='<div class="muted">Catch not found.</div>'; return; }
   const sp = c.species || {};
   const memberCount = (mem||[]).length;
   const isOwner = game.owner_id === myId;
@@ -1874,13 +1918,13 @@ async function renderCatchDetail(gid, game, catchId, myId){
   host.querySelectorAll('button[data-vote]').forEach(b=> b.addEventListener('click', async ()=>{
     const { error } = await sb.rpc('cast_challenge_vote', { p_challenge: ch.id, p_vote: b.getAttribute('data-vote') });
     if(error) return showBanner(error.message||'Could not vote.', true);
-    showBanner('Vote recorded.');
+    _catchModalDirty = true;
     await renderCatchDetail(gid, game, catchId, myId);
   }));
   host.querySelectorAll('button[data-owner]').forEach(b=> b.addEventListener('click', async ()=>{
     const { error } = await sb.rpc('owner_close_challenge', { p_challenge: ch.id, p_result: b.getAttribute('data-owner') });
     if(error) return showBanner(error.message||'Could not close.', true);
-    showBanner('Challenge resolved.');
+    _catchModalDirty = true;
     await renderCatchDetail(gid, game, catchId, myId);
   }));
   const defendBtn=document.getElementById('cdDefendBtn');
@@ -2079,6 +2123,5 @@ window.GamePages = {
   initCatchSubmit,
   initPlayer,
   initPlayerSettings,
-  initCatchDetail,
   initCatchEdit
 };

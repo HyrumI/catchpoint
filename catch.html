@@ -5,35 +5,17 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Catch</title>
   <link rel="icon" href="data:;base64,=" />
-  <link rel="stylesheet" href="style.css" />
+  <!-- CP-23: catch detail is now a modal on game.html. This page just forwards
+       deep links (push-notification taps, shared URLs) to game.html, which
+       auto-opens the catch modal from the ?catch= param. -->
+  <script>
+    (function(){
+      var q = new URLSearchParams(location.search);
+      var gid = q.get('id'), cid = q.get('catch');
+      var to = gid ? ('game.html?id=' + encodeURIComponent(gid) + (cid ? '&catch=' + encodeURIComponent(cid) : '')) : 'home.html';
+      location.replace(to);
+    })();
+  </script>
 </head>
-<body>
-  <header class="topbar">
-    <div class="topbar-left">
-      <img id="cdAvatar" class="topbar-avatar" alt="Your avatar"/>
-      <div class="topbar-user">
-        <div id="cdName" class="topbar-name">Hi!</div>
-        <div id="cdUser" class="topbar-username">@user</div>
-      </div>
-    </div>
-    <div class="topbar-actions">
-      <a id="cdBack" class="btn btn-ghost" href="#">Back to Game</a>
-      <a class="btn btn-ghost" href="home.html">Home</a>
-      <button id="cdLogout" class="btn btn-ghost">Log out</button>
-    </div>
-  </header>
-
-  <main class="container">
-    <div class="card">
-      <div id="banner" class="banner" style="display:none;"></div>
-      <div id="catchDetail"></div>
-    </div>
-  </main>
-
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="supabase.js"></script>
-  <script src="auth.js"></script>
-  <script src="game.js"></script>
-  <script>GamePages.initCatchDetail();</script>
-</body>
+<body></body>
 </html>
