@@ -708,6 +708,45 @@ async function initPlayer(){
   }
 
   const rerender = (page)=> renderPlayerCatches(gid, game, scores, targetId, profile.id, page, isSelf);
+
+  // CP-22: calendar filter (alongside the dropdown filters)
+  const calHost = document.getElementById('plCalendar');
+  if(calHost){
+    const counts = new Map();
+    (scoreCatches||[]).forEach(c=>{
+      if(c.user_id!==targetId || !c.caught_at) return;
+      const dt = new Date(c.caught_at);
+      const key = `${dt.getFullYear()}-${String(dt.getMonth()+1).padStart(2,'0')}-${String(dt.getDate()).padStart(2,'0')}`;
+      counts.set(key, (counts.get(key)||0)+1);
+    });
+    // open on the most recent month that has catches, else the current month
+    const keys = [...counts.keys()].sort();
+    let calYear, calMonth;
+    if(keys.length){ const [y,m] = keys[keys.length-1].split('-').map(Number); calYear=y; calMonth=m-1; }
+    else { const now=new Date(); calYear=now.getFullYear(); calMonth=now.getMonth(); }
+    let selectedDate = null;
+    calHost.dataset.selected = '';
+    const drawCal = ()=> renderCalendar('plCalendar', calYear, calMonth, counts, selectedDate);
+    drawCal();
+    calHost.addEventListener('click', (e)=>{
+      const nav = e.target.closest('[data-nav]');
+      if(nav){
+        calMonth += Number(nav.dataset.nav);
+        if(calMonth<0){ calMonth=11; calYear--; }
+        if(calMonth>11){ calMonth=0; calYear++; }
+        drawCal(); return;
+      }
+      const day = e.target.closest('[data-date]');
+      if(day && !day.disabled){
+        selectedDate = (selectedDate===day.dataset.date) ? null : day.dataset.date;
+        calHost.dataset.selected = selectedDate || '';
+        drawCal();
+        rerender(0);
+      }
+    });
+    calHost._clear = ()=>{ selectedDate=null; calHost.dataset.selected=''; drawCal(); };
+  }
+
   speciesSel?.addEventListener('change', ()=> rerender(0));
   document.getElementById('plFilterBait')?.addEventListener('input', ()=> rerender(0));
   document.getElementById('plFilterLocation')?.addEventListener('input', ()=> rerender(0));
@@ -717,6 +756,7 @@ async function initPlayer(){
     const b=document.getElementById('plFilterBait'); if(b) b.value='';
     const l=document.getElementById('plFilterLocation'); if(l) l.value='';
     const so=document.getElementById('plFilterSort'); if(so) so.value='date';
+    calHost?._clear?.();
     rerender(0);
   });
 
@@ -725,6 +765,37 @@ async function initPlayer(){
     renderPlayerCarousel(gid, game, targetId),
     rerender(0)
   ]);
+}
+
+// CP-22: month calendar for a player's catches. `counts` maps 'YYYY-MM-DD'
+// (local) -> number of catches; only days with catches are selectable, each
+// carrying a count badge. Selected day is highlighted.
+function renderCalendar(hostId, year, month, counts, selected){
+  const host = document.getElementById(hostId); if(!host) return;
+  const first = new Date(year, month, 1);
+  const startDow = first.getDay();
+  const daysInMonth = new Date(year, month+1, 0).getDate();
+  const title = first.toLocaleString(undefined, { month:'long', year:'numeric' });
+  let cells = '';
+  for(let i=0;i<startDow;i++) cells += '<div class="cal-cell cal-empty"></div>';
+  for(let d=1; d<=daysInMonth; d++){
+    const key = `${year}-${String(month+1).padStart(2,'0')}-${String(d).padStart(2,'0')}`;
+    const n = counts.get(key) || 0;
+    const cls = ['cal-day'];
+    if(n>0) cls.push('has-catch');
+    if(key===selected) cls.push('selected');
+    const badge = n>0 ? `<span class="cal-badge">${n}</span>` : '';
+    cells += `<button type="button" class="${cls.join(' ')}" data-date="${key}"${n?'':' disabled'}>${d}${badge}</button>`;
+  }
+  const dow = ['Su','Mo','Tu','We','Th','Fr','Sa'].map(x=>`<span>${x}</span>`).join('');
+  host.innerHTML =
+    `<div class="cal-head">
+       <button type="button" class="btn btn-ghost cal-nav" data-nav="-1">‹</button>
+       <span class="cal-title">${title}</span>
+       <button type="button" class="btn btn-ghost cal-nav" data-nav="1">›</button>
+     </div>
+     <div class="cal-dow">${dow}</div>
+     <div class="cal-grid">${cells}</div>`;
 }
 
 async function renderPlayerCatches(gid, game, scores, targetId, myId, page, isSelf=false){
@@ -737,6 +808,7 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page, isSe
   const filterBait     = (document.getElementById('plFilterBait')?.value || '').trim();
   const filterLocation = (document.getElementById('plFilterLocation')?.value || '').trim();
   const sortBy = document.getElementById('plFilterSort')?.value || 'date';
+  const filterDate = document.getElementById('plCalendar')?.dataset.selected || ''; // CP-22
 
   let query = sb.from('catches')
     .select('id, user_id, weight, length, bait, location, caught_at, time_manual, status, is_favorite, species(id, name, points, status), catch_photos(url)', { count: 'exact' })
@@ -746,6 +818,11 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page, isSe
   if(filterSpecies)  query = query.eq('species_id', filterSpecies);
   if(filterBait)     query = query.ilike('bait', `%${filterBait}%`);
   if(filterLocation) query = query.ilike('location', `%${filterLocation}%`);
+  if(filterDate){    // CP-22: single-day window in local time [day, next day)
+    const [y,mo,d] = filterDate.split('-').map(Number);
+    query = query.gte('caught_at', new Date(y, mo-1, d).toISOString())
+                 .lt('caught_at',  new Date(y, mo-1, d+1).toISOString());
+  }
 
   const [catchResult, reqResult, appealResult] = await Promise.all([
     query,
@@ -758,7 +835,7 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page, isSe
   (reqResult.data||[]).forEach(r=>{ reqStatus[r.species_id]=r.status; });
   const appealed = new Set((appealResult.data||[]).map(a=>a.species_id));
 
-  const hasFilter = filterSpecies || filterBait || filterLocation;
+  const hasFilter = filterSpecies || filterBait || filterLocation || filterDate;
   if(cs.length === 0 && page === 0){
     host.innerHTML = `<div class="muted">${hasFilter ? 'No catches match the filter.' : 'No catches yet.'}</div>`;
     return;
