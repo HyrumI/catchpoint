@@ -52,8 +52,10 @@
         <select id="plFilterSpecies" style="flex:1; min-width:140px;">
           <option value="">All species</option>
         </select>
-        <input id="plFilterBait" type="text" placeholder="Bait…" style="flex:1; min-width:110px;"/>
-        <input id="plFilterLocation" type="text" placeholder="Location…" style="flex:1; min-width:110px;"/>
+        <input id="plFilterBait" type="text" list="plBaitOptions" placeholder="Bait…" style="flex:1; min-width:110px;"/>
+        <datalist id="plBaitOptions"></datalist>
+        <input id="plFilterLocation" type="text" list="plLocationOptions" placeholder="Location…" style="flex:1; min-width:110px;"/>
+        <datalist id="plLocationOptions"></datalist>
         <select id="plFilterSort" style="width:auto;">
           <option value="date">Newest first</option>
           <option value="weight">Heaviest first</option>
