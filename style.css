@@ -406,3 +406,6 @@ hr{ border:none; border-top:1px solid var(--line); margin:16px 0; }
 
 /* Full-width primary action (e.g. auth submit) */
 .btn-block{ width:100%; }
+
+/* CP-20: per-species catch-count chips under the photo reel */
+.species-stats{ display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 0; }

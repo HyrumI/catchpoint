@@ -297,7 +297,7 @@ async function refreshGameBoards(gid, game, myId, isViewer){
   // Lightweight query for scoring — no photos, no display-only fields
   const [{ data: scoreCatches }, { data: mem }] = await Promise.all([
     sb.from('catches')
-      .select('id, user_id, weight, caught_at, time_manual, status, species(id, status, points, big_fish_threshold)')
+      .select('id, user_id, weight, caught_at, time_manual, status, species(id, name, status, points, big_fish_threshold)')
       .eq('game_id', gid),
     sb.from('game_members').select('user_id, role, display_name').eq('game_id', gid)
   ]);
@@ -307,10 +307,31 @@ async function refreshGameBoards(gid, game, myId, isViewer){
   const scores = computeGameScores(game, scoreCatches||[]);
   const profilesMap = await fetchProfiles(playerIds);
   renderLeaderboard(gid, game, playerIds, profilesMap, scores, memberNames);
+  renderSpeciesCounts('gameStats', scoreCatches||[]);
   await Promise.all([
     renderFeed(gid, game, scores, myId, 0, isViewer),
     renderGameCarousel(gid, game, scoreCatches||[], scores)
   ]);
+}
+
+// CP-20: per-species catch counts as chips ("Largemouth x14"). Counts approved
+// catches with an active species; pass userId to scope to a single player.
+function renderSpeciesCounts(hostId, catches, userId){
+  const host = document.getElementById(hostId); if(!host) return;
+  const counts = new Map();
+  for(const c of catches){
+    if(userId && c.user_id !== userId) continue;
+    if(c.status && c.status !== 'approved') continue;
+    const sp = c.species;
+    if(!sp || sp.status !== 'active') continue;
+    counts.set(sp.name, (counts.get(sp.name) || 0) + 1);
+  }
+  if(counts.size === 0){ host.innerHTML = ''; return; }
+  const items = [...counts.entries()].sort((a,b)=> b[1]-a[1] || a[0].localeCompare(b[0]));
+  host.innerHTML =
+    `<div class="species-stats">` +
+    items.map(([name,n])=> `<span class="bounty-chip">${esc(name)} ×${n}</span>`).join('') +
+    `</div>`;
 }
 
 function renderLeaderboard(gid, game, memberIds, profilesMap, scores, memberNames={}){
@@ -690,6 +711,7 @@ async function initPlayer(){
     rerender(0);
   });
 
+  renderSpeciesCounts('plStats', scoreCatches||[], targetId);
   await Promise.all([
     renderPlayerCarousel(gid, game, targetId),
     rerender(0)
