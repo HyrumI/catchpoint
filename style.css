@@ -409,3 +409,16 @@ hr{ border:none; border-top:1px solid var(--line); margin:16px 0; }
 
 /* CP-20: per-species catch-count chips under the photo reel */
 .species-stats{ display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 0; }
+
+/* CP-21: collapsible species list — summary styled as a ghost-button toggle */
+.species-summary{
+  cursor:pointer; user-select:none; list-style:none;
+  display:inline-flex; align-items:center; gap:8px;
+  padding:8px 14px; border-radius:var(--radius-sm);
+  border:1px solid var(--line); background:rgba(255,255,255,.04);
+  color:var(--text); font-weight:700;
+}
+.species-summary::-webkit-details-marker{ display:none; }
+.species-summary::before{ content:'\25B8'; color:var(--brand); transition:transform .15s ease; }
+details[open] > .species-summary::before{ transform:rotate(90deg); }
+.species-summary:hover{ background:rgba(255,255,255,.08); border-color:#3a3a45; }
