@@ -86,12 +86,12 @@ function catchLabel(c, sp, breakdownEntry){
   return pointsLabel(sp, breakdownEntry);
 }
 
-// Build a small action control for a catch row, given any challenge on it.
-// `mine` = the viewer is the submitter; `isViewer` = read-only member (no actions).
-function catchAction(gid, c, ch, mine, isViewer){
+// Build a small action control for a catch row. `isViewer` = read-only member.
+// CP-53: challenging now happens only inside the catch modal, so rows show at
+// most a Vote button when there's an open challenge.
+function catchAction(c, ch, isViewer){
   if(isViewer) return '';
   if(ch && ch.status==='open') return `<button class="btn btn-ghost" data-open-catch="${c.id}">Vote</button>`;
-  if(!ch && c.status==='approved' && !mine) return `<button class="btn btn-ghost" data-challenge="${c.id}">Challenge</button>`;
   return '';
 }
 
@@ -322,8 +322,13 @@ async function refreshGameBoards(gid, game, myId, isViewer){
 
 // CP-20: per-species catch counts as chips ("Largemouth x14"). Counts approved
 // catches with an active species; pass userId to scope to a single player.
+// CP-53: rendered inside a collapsible <details> ("Catch stats"); the host's
+// sibling <summary id="<hostId>Summary"> in panel <details id="<hostId>Panel">
+// gets a "Show/Hide catch stats (N)" label (N = total catches counted).
 function renderSpeciesCounts(hostId, catches, userId){
   const host = document.getElementById(hostId); if(!host) return;
+  const panel = document.getElementById(hostId + 'Panel');
+  const summary = document.getElementById(hostId + 'Summary');
   const counts = new Map();
   for(const c of catches){
     if(userId && c.user_id !== userId) continue;
@@ -332,12 +337,19 @@ function renderSpeciesCounts(hostId, catches, userId){
     if(!sp || sp.status !== 'active') continue;
     counts.set(sp.name, (counts.get(sp.name) || 0) + 1);
   }
-  if(counts.size === 0){ host.innerHTML = ''; return; }
+  if(counts.size === 0){ host.innerHTML = ''; if(panel) panel.style.display = 'none'; return; }
+  if(panel) panel.style.display = '';
   const items = [...counts.entries()].sort((a,b)=> b[1]-a[1] || a[0].localeCompare(b[0]));
+  const total = [...counts.values()].reduce((a,b)=> a+b, 0);
   host.innerHTML =
     `<div class="species-stats">` +
     items.map(([name,n])=> `<span class="bounty-chip">${esc(name)} ×${n}</span>`).join('') +
     `</div>`;
+  if(panel && summary){
+    const setLabel = ()=>{ summary.textContent = `${panel.open ? 'Hide' : 'Show'} catch stats (${total})`; };
+    setLabel();
+    panel.ontoggle = setLabel;   // property assignment: safe to re-run each render
+  }
 }
 
 function renderLeaderboard(gid, game, memberIds, profilesMap, scores, memberNames={}){
@@ -402,56 +414,78 @@ function renderPagination(current, total, onPage){
   return nav;
 }
 
+const FEED_COLS = 'id, user_id, weight, length, bait, location, caught_at, time_manual, status, species(id, name, points, status), catch_photos(url)';
+
+function buildFeedRow(c, profilesMap, urlMap, challengeMap, scores, game, isViewer){
+  const sp = c.species || {};
+  const p = profilesMap[c.user_id] || {};
+  const name = p.display_name || p.username || '?';
+  const path = c.catch_photos?.[0]?.url;
+  const url = path ? urlMap[path] : null;
+  const label = catchLabel(c, sp, scores.breakdown[c.id]);
+  const action = catchAction(c, challengeMap[c.id], isViewer);
+  const parts=[];
+  parts.push(c.weight != null ? `${c.weight} ${game.weight_unit}` : 'NA');
+  if(c.length != null) parts.push(`${c.length} ${game.length_unit}`);
+  const meta=parts.join(' \u00b7 ');
+  const row=document.createElement('div'); row.className='ex-row'; row.style.cursor='pointer'; row.dataset.catch=c.id;
+  row.innerHTML=`
+    <div class="ex-left">
+      ${url?`<img class="ex-avatar" style="width:64px;height:64px;" src="${url}" alt="catch"/>`:''}
+      <div>
+        <div><strong>${esc(sp.name||'?')}</strong> ${label}</div>
+        <div class="muted small">${esc(name)}${meta?' \u00b7 '+meta:''}</div>
+        <div class="muted small">${formatTime(c.caught_at)}</div>
+      </div>
+    </div>
+    ${action?`<div class="row" style="gap:6px;">${action}</div>`:''}`;
+  return row;
+}
+
 async function renderFeed(gid, game, scores, myId, page, isViewer){
   const host = document.getElementById('feed'); if(!host) return;
   host.innerHTML='<div class="muted">Loading\u2026</div>';
 
   const from = page * FEED_PAGE_SIZE;
   const to = from + FEED_PAGE_SIZE - 1;
-  const { data: catches, count } = await sb.from('catches')
-    .select('id, user_id, weight, length, bait, location, caught_at, time_manual, status, species(id, name, points, status), catch_photos(url)', { count: 'exact' })
-    .eq('game_id', gid)
-    .order('caught_at', { ascending: false })
-    .range(from, to);
+  // CP-53: catches under an open challenge (status='challenged') are pinned above
+  // the feed on page 0, so exclude them from the paginated list (no dupes, counts stay right).
+  const [{ data: catches, count }, { data: pinnedData }] = await Promise.all([
+    sb.from('catches').select(FEED_COLS, { count:'exact' })
+      .eq('game_id', gid).neq('status','challenged')
+      .order('caught_at', { ascending:false }).range(from, to),
+    page === 0
+      ? sb.from('catches').select(FEED_COLS)
+          .eq('game_id', gid).eq('status','challenged')
+          .order('caught_at', { ascending:false })
+      : Promise.resolve({ data: [] })
+  ]);
 
   const cs = catches || [];
-  if(cs.length === 0 && page === 0){ host.innerHTML='<div class="muted">No catches yet.</div>'; return; }
+  const pinned = pinnedData || [];
+  if(cs.length === 0 && pinned.length === 0 && page === 0){ host.innerHTML='<div class="muted">No catches yet.</div>'; return; }
 
+  const all = [...pinned, ...cs];
   const [profilesMap, challengeMap, urlMap] = await Promise.all([
-    fetchProfiles(cs.map(c=>c.user_id)),
-    fetchChallengeMap(cs.map(c=>c.id)),
-    signedUrls(cs.map(c=>c.catch_photos?.[0]?.url))
+    fetchProfiles(all.map(c=>c.user_id)),
+    fetchChallengeMap(all.map(c=>c.id)),
+    signedUrls(all.map(c=>c.catch_photos?.[0]?.url))
   ]);
 
   host.innerHTML='';
   const frag=document.createDocumentFragment();
-  cs.forEach(c=>{
-    const sp = c.species || {};
-    const p = profilesMap[c.user_id] || {};
-    const name = p.display_name || p.username || '?';
-    const path = c.catch_photos?.[0]?.url;
-    const url = path ? urlMap[path] : null;
-    const label = catchLabel(c, sp, scores.breakdown[c.id]);
-    const ch = challengeMap[c.id];
-    const mine = c.user_id === myId;
-    const action = catchAction(gid, c, ch, mine, isViewer);
-    const parts=[];
-    parts.push(c.weight != null ? `${c.weight} ${game.weight_unit}` : 'NA');
-    if(c.length != null) parts.push(`${c.length} ${game.length_unit}`);
-    const meta=parts.join(' \u00b7 ');
-    const row=document.createElement('div'); row.className='ex-row'; row.style.cursor='pointer'; row.dataset.catch=c.id;
-    row.innerHTML=`
-      <div class="ex-left">
-        ${url?`<img class="ex-avatar" style="width:64px;height:64px;" src="${url}" alt="catch"/>`:''}
-        <div>
-          <div><strong>${esc(sp.name||'?')}</strong> ${label}</div>
-          <div class="muted small">${esc(name)}${meta?' \u00b7 '+meta:''}</div>
-          <div class="muted small">${formatTime(c.caught_at)}</div>
-        </div>
-      </div>
-      ${action?`<div class="row" style="gap:6px;">${action}</div>`:''}`;
-    frag.appendChild(row);
-  });
+  if(pinned.length){
+    const head=document.createElement('div'); head.className='feed-pinned-head';
+    head.textContent = `Under challenge (${pinned.length})`;
+    frag.appendChild(head);
+    pinned.forEach(c=>{
+      const row = buildFeedRow(c, profilesMap, urlMap, challengeMap, scores, game, isViewer);
+      row.classList.add('ex-row--challenged');
+      frag.appendChild(row);
+    });
+    if(cs.length){ const div=document.createElement('div'); div.className='feed-divider'; frag.appendChild(div); }
+  }
+  cs.forEach(c=> frag.appendChild(buildFeedRow(c, profilesMap, urlMap, challengeMap, scores, game, isViewer)));
   host.appendChild(frag);
 
   const totalPages = Math.ceil((count||0) / FEED_PAGE_SIZE);
@@ -460,8 +494,6 @@ async function renderFeed(gid, game, scores, myId, page, isViewer){
   }
 
   host.onclick = async (e)=>{
-    const btn = e.target.closest('button[data-challenge]');
-    if(btn){ await openChallengeAndGo(gid, btn.getAttribute('data-challenge')); return; }
     const voteBtn = e.target.closest('button[data-open-catch]');
     if(voteBtn){ await openCatchModal(gid, voteBtn.getAttribute('data-open-catch')); return; }
     if(e.target.closest('.btn')) return;
@@ -866,8 +898,7 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page, isSe
     const sp = c.species || {};
     const path = c.catch_photos?.[0]?.url; const url = path ? urlMap[path] : null;
     const label = catchLabel(c, sp, scores.breakdown[c.id]);
-    const mine = c.user_id === myId;
-    const action = isSelf ? '' : catchAction(gid, c, challengeMap[c.id], mine);
+    const action = isSelf ? '' : catchAction(c, challengeMap[c.id], false);
 
     let selfCtl = '';
     if(isSelf){
@@ -920,7 +951,6 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page, isSe
     const favBtn = e.target.closest('button[data-fav]');
     const reqBtn = e.target.closest('button[data-request]');
     const appealBtn = e.target.closest('button[data-appeal]');
-    const challengeBtn = e.target.closest('button[data-challenge]');
     if(favBtn){
       const cid = favBtn.getAttribute('data-fav');
       const next = favBtn.getAttribute('data-on') !== '1';
@@ -948,7 +978,6 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page, isSe
       await renderPlayerCatches(gid, game, scores, targetId, myId, page, isSelf);
       return;
     }
-    if(challengeBtn){ await openChallengeAndGo(gid, challengeBtn.getAttribute('data-challenge')); return; }
     const voteBtn = e.target.closest('button[data-open-catch]');
     if(voteBtn){ await openCatchModal(gid, voteBtn.getAttribute('data-open-catch')); return; }
     if(e.target.closest('.btn')) return;
