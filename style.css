@@ -474,3 +474,14 @@ details[open] > .species-summary::before{ transform:rotate(90deg); }
 }
 .modal-close:hover{ background:rgba(255,255,255,.08); border-color:#3a3a45; }
 body.modal-open{ overflow:hidden; }
+
+/* CP-53: challenged catches pinned at the top of the feed */
+.feed-pinned-head{
+  font-size:.72rem; font-weight:800; letter-spacing:.5px; text-transform:uppercase;
+  color:var(--warn);
+}
+.ex-row--challenged{
+  border:1px solid var(--warn); border-radius:var(--radius-sm);
+  background:rgba(245,158,11,.06); padding:10px;
+}
+.feed-divider{ height:1px; background:var(--line); margin:2px 0; }
