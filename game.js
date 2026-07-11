@@ -708,6 +708,11 @@ async function initPlayer(){
       playerSpecies.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');
   }
 
+  // CP-24: bait/location typeahead suggestions from this player's own catches
+  const sugg = await fetchFieldSuggestions(gid, targetId);
+  fillDatalist('plBaitOptions', sugg.baits);
+  fillDatalist('plLocationOptions', sugg.locations);
+
   const isSelf = targetId === profile.id;
   const submitLink = document.getElementById('plSubmitLink');
   if(submitLink){ if(isSelf){ submitLink.href=`catch-submit.html?id=${gid}`; submitLink.style.display=''; } }
@@ -1718,6 +1723,29 @@ async function initPlayerSettings(){
 // ============================================================
 // Catch submission
 // ============================================================
+// CP-24: distinct non-empty bait & location values from a user's own catches in
+// this game, used to populate <datalist> suggestions on submit + player filters.
+async function fetchFieldSuggestions(gid, userId){
+  const { data } = await sb.from('catches')
+    .select('bait, location').eq('game_id', gid).eq('user_id', userId);
+  const baits = new Set(), locations = new Set();
+  (data||[]).forEach(c=>{
+    const b = (c.bait||'').trim();     if(b) baits.add(b);
+    const l = (c.location||'').trim(); if(l) locations.add(l);
+  });
+  const byName = (a,b)=>a.localeCompare(b);
+  return { baits:[...baits].sort(byName), locations:[...locations].sort(byName) };
+}
+
+// Fill a <datalist> via DOM (option values set as properties — no HTML injection).
+function fillDatalist(id, values){
+  const dl = document.getElementById(id); if(!dl) return;
+  dl.innerHTML = '';
+  const frag = document.createDocumentFragment();
+  values.forEach(v=>{ const o = document.createElement('option'); o.value = v; frag.appendChild(o); });
+  dl.appendChild(frag);
+}
+
 async function initCatchSubmit(){
   const profile = await requireProfile(); if(!profile) return;
   fillTopbar(profile, { nameId:'csName', userId:'csUser', avatarId:'csAvatar' });
@@ -1756,6 +1784,11 @@ async function initCatchSubmit(){
   sel.addEventListener('change', ()=>{ otherWrap.style.display = sel.value==='__other__' ? '' : 'none'; });
 
   previewAvatar('photo', 'photoPreview');
+
+  // CP-24: suggest the angler's own past bait & location values in this game
+  const sugg = await fetchFieldSuggestions(gid, profile.id);
+  fillDatalist('baitOptions', sugg.baits);
+  fillDatalist('locationOptions', sugg.locations);
 
   const catchTimeInput = document.getElementById('catchTime');
   const timeWarning = document.getElementById('timeWarning');
