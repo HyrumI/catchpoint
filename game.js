@@ -1783,10 +1783,11 @@ function setupPlayerBackground(gid, userId, currentUrl){
     if(up.error){ saveBtn.disabled=false; return showBanner('Upload failed: '+up.error.message, true); }
     const { data } = sb.storage.from('game-backgrounds').getPublicUrl(path);
     const url = `${data.publicUrl}?t=${Date.now()}`;
-    const { error } = await sb.from('game_members').update({ background_url: url })
-      .eq('game_id', gid).eq('user_id', userId);
+    const { data: rows, error } = await sb.from('game_members').update({ background_url: url })
+      .eq('game_id', gid).eq('user_id', userId).select('user_id');
     saveBtn.disabled = false;
     if(error) return showBanner('Could not save background: '+error.message, true);
+    if(!rows || !rows.length) return showBanner("Could not save background — your membership row wasn't updated (permissions).", true);
     input.value = '';
     showPreview(url);
     showBanner('Background saved. It shows on your game pages.');
@@ -1796,10 +1797,11 @@ function setupPlayerBackground(gid, userId, currentUrl){
     if(!confirm('Remove your game background photo?')) return;
     rmBtn.disabled = true;
     await sb.storage.from('game-backgrounds').remove([path]);
-    const { error } = await sb.from('game_members').update({ background_url: null })
-      .eq('game_id', gid).eq('user_id', userId);
+    const { data: rows, error } = await sb.from('game_members').update({ background_url: null })
+      .eq('game_id', gid).eq('user_id', userId).select('user_id');
     rmBtn.disabled = false;
     if(error) return showBanner('Could not remove background: '+error.message, true);
+    if(!rows || !rows.length) return showBanner("Could not remove background — nothing was updated (permissions).", true);
     input.value = '';
     showPreview(null);
     showBanner('Background removed.');
@@ -1833,9 +1835,10 @@ async function initPlayerSettings(){
 
   document.getElementById('psSaveName').addEventListener('click', async ()=>{
     const val = nameInput?.value.trim() || null;
-    const { error } = await sb.from('game_members')
-      .update({ display_name: val || null }).eq('game_id', gid).eq('user_id', profile.id);
+    const { data: rows, error } = await sb.from('game_members')
+      .update({ display_name: val || null }).eq('game_id', gid).eq('user_id', profile.id).select('user_id');
     if(error) return showBanner('Could not save: '+error.message, true);
+    if(!rows || !rows.length) return showBanner("Could not save — your membership row wasn't updated (permissions).", true);
     showBanner('In-game name saved.');
   });
 
