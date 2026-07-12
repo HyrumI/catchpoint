@@ -287,6 +287,18 @@ body > .card{
   margin:24px auto;
 }
 
+/* CP-17: login "how it works" intro */
+.intro-card h1{ font-size:1.5rem; }
+.steps{ display:grid; gap:14px; margin-top:16px; }
+.step{ display:flex; gap:12px; align-items:flex-start; }
+.step-num{
+  flex:none; width:28px; height:28px; border-radius:50%;
+  display:flex; align-items:center; justify-content:center;
+  background:linear-gradient(180deg,var(--brand-2),var(--brand));
+  color:var(--on-brand); font-weight:800; font-size:.9rem;
+}
+.step strong{ display:block; }
+
 /* Form layout: stack label + field with a little breathing room */
 .form{ display:grid; gap:14px; }
 .form > div{ display:grid; gap:6px; }
