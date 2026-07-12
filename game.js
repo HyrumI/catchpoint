@@ -13,19 +13,26 @@ function gameIdFromUrl(){ return new URLSearchParams(location.search).get('id');
 
 async function loadGame(id){
   const { data, error } = await sb.from('games')
-    .select('id, name, owner_id, has_password, status, background_url, first_catch_bonus, first_catch_enabled, record_bonus, record_enabled, record_margin, big_fish_enabled, big_fish_bonus, big_fish_threshold, weight_required, weight_unit, length_required, length_unit, show_species_count, show_total_catches, show_biggest_fish, show_catch_rate, min_trip_minutes, join_code, code_visible_to_members, created_at')
+    .select('id, name, owner_id, has_password, status, first_catch_bonus, first_catch_enabled, record_bonus, record_enabled, record_margin, big_fish_enabled, big_fish_bonus, big_fish_threshold, weight_required, weight_unit, length_required, length_unit, show_species_count, show_total_catches, show_biggest_fish, show_catch_rate, min_trip_minutes, join_code, code_visible_to_members, created_at')
     .eq('id', id).single();
   if(error) return null;
-  applyGameBg(data);
+  applyMemberBg(id);
   return data;
 }
 
-// CP-52: owner-set game background photo (full-page, behind a dark scrim).
-// Applied on every in-game page since they all load through loadGame().
-function applyGameBg(game){
-  if(!game || !game.background_url) return;
+// Per-player game background photo (full-page, behind a dark scrim). Each
+// member picks their own in player-settings, so it's scoped to the current
+// user's game_members row. Applied on every in-game page since they all
+// load through loadGame().
+async function applyMemberBg(gid){
+  const { data: { session } } = await sb.auth.getSession();
+  const uid = session?.user?.id;
+  if(!uid) return;
+  const { data } = await sb.from('game_members')
+    .select('background_url').eq('game_id', gid).eq('user_id', uid).maybeSingle();
+  if(!data || !data.background_url) return;
   document.body.classList.add('has-game-bg');
-  document.body.style.setProperty('--game-bg', `url("${game.background_url}")`);
+  document.body.style.setProperty('--game-bg', `url("${data.background_url}")`);
 }
 
 async function getMemberRole(gameId, userId){
@@ -1199,59 +1206,6 @@ async function saveCatchTab(gid, saved, savedPoints, savedThresholds){
   return true;
 }
 
-// Owner sets/removes a background photo for the game page. Immediate actions,
-// separate from the tab's dirty-tracked Save.
-function setupGameBackground(gid, game){
-  const input   = document.getElementById('gsBgInput');
-  const preview = document.getElementById('gsBgPreview');
-  const saveBtn = document.getElementById('gsBgSaveBtn');
-  const rmBtn   = document.getElementById('gsBgRemoveBtn');
-  if(!input || !saveBtn) return;
-
-  const showPreview = (url)=>{
-    if(url){ preview.src = url; preview.style.display=''; rmBtn.style.display=''; }
-    else   { preview.removeAttribute('src'); preview.style.display='none'; rmBtn.style.display='none'; }
-  };
-  showPreview(game.background_url || null);
-
-  input.addEventListener('change', async ()=>{
-    const f = input.files[0]; if(!f) return;
-    try{ preview.src = await fileToDataURL(f); preview.style.display=''; }catch{}
-  });
-
-  saveBtn.addEventListener('click', async ()=>{
-    const f = input.files[0];
-    if(!f) return showBanner('Choose an image first.', true);
-    saveBtn.disabled = true;
-    const compressed = await compressImage(f, 1600, 0.82);
-    const path = `${gid}.jpg`;
-    const up = await sb.storage.from('game-backgrounds').upload(path, compressed, { upsert:true, contentType:'image/jpeg' });
-    if(up.error){ saveBtn.disabled=false; return showBanner('Upload failed: '+up.error.message, true); }
-    const { data } = sb.storage.from('game-backgrounds').getPublicUrl(path);
-    const url = `${data.publicUrl}?t=${Date.now()}`;
-    const { error } = await sb.from('games').update({ background_url: url }).eq('id', gid);
-    saveBtn.disabled = false;
-    if(error) return showBanner('Could not save background: '+error.message, true);
-    game.background_url = url;
-    input.value = '';
-    showPreview(url);
-    showBanner('Background saved. It shows on the game page.');
-  });
-
-  rmBtn.addEventListener('click', async ()=>{
-    if(!confirm('Remove the game background photo?')) return;
-    rmBtn.disabled = true;
-    await sb.storage.from('game-backgrounds').remove([`${gid}.jpg`]);
-    const { error } = await sb.from('games').update({ background_url: null }).eq('id', gid);
-    rmBtn.disabled = false;
-    if(error) return showBanner('Could not remove background: '+error.message, true);
-    game.background_url = null;
-    input.value = '';
-    showPreview(null);
-    showBanner('Background removed.');
-  });
-}
-
 async function initGameSettings(){
   const profile = await requireProfile(); if(!profile) return;
   fillTopbar(profile, { nameId:'gsName', userId:'gsUser', avatarId:'gsAvatar' });
@@ -1286,9 +1240,6 @@ async function initGameSettings(){
   document.getElementById('setBigFishEnabled').checked    = game.big_fish_enabled === true;
   document.getElementById('setBigFishBonus').value        = game.big_fish_bonus;
   document.getElementById('setBigFishThreshold').value    = game.big_fish_threshold ?? '';
-
-  // ---- Game background photo (immediate upload/remove, own controls) ----
-  setupGameBackground(gid, game);
 
   // ---- CP-36: one Save button per form tab, with dirty tracking ----
   const saved = {};
@@ -1801,6 +1752,60 @@ async function removePlayer(gid, userId){
   else showBanner('Player removed.');
 }
 
+// A player sets/removes their own background photo for this game's pages.
+// Immediate actions, own controls. Stored per member at game-backgrounds/<gid>/<uid>.jpg
+// and on their game_members.background_url; applied by applyMemberBg on load.
+function setupPlayerBackground(gid, userId, currentUrl){
+  const input   = document.getElementById('psBgInput');
+  const preview = document.getElementById('psBgPreview');
+  const saveBtn = document.getElementById('psBgSaveBtn');
+  const rmBtn   = document.getElementById('psBgRemoveBtn');
+  if(!input || !saveBtn) return;
+
+  const showPreview = (url)=>{
+    if(url){ preview.src = url; preview.style.display=''; rmBtn.style.display=''; }
+    else   { preview.removeAttribute('src'); preview.style.display='none'; rmBtn.style.display='none'; }
+  };
+  showPreview(currentUrl || null);
+
+  input.addEventListener('change', async ()=>{
+    const f = input.files[0]; if(!f) return;
+    try{ preview.src = await fileToDataURL(f); preview.style.display=''; }catch{}
+  });
+
+  const path = `${gid}/${userId}.jpg`;
+  saveBtn.addEventListener('click', async ()=>{
+    const f = input.files[0];
+    if(!f) return showBanner('Choose an image first.', true);
+    saveBtn.disabled = true;
+    const compressed = await compressImage(f, 1600, 0.82);
+    const up = await sb.storage.from('game-backgrounds').upload(path, compressed, { upsert:true, contentType:'image/jpeg' });
+    if(up.error){ saveBtn.disabled=false; return showBanner('Upload failed: '+up.error.message, true); }
+    const { data } = sb.storage.from('game-backgrounds').getPublicUrl(path);
+    const url = `${data.publicUrl}?t=${Date.now()}`;
+    const { error } = await sb.from('game_members').update({ background_url: url })
+      .eq('game_id', gid).eq('user_id', userId);
+    saveBtn.disabled = false;
+    if(error) return showBanner('Could not save background: '+error.message, true);
+    input.value = '';
+    showPreview(url);
+    showBanner('Background saved. It shows on your game pages.');
+  });
+
+  rmBtn.addEventListener('click', async ()=>{
+    if(!confirm('Remove your game background photo?')) return;
+    rmBtn.disabled = true;
+    await sb.storage.from('game-backgrounds').remove([path]);
+    const { error } = await sb.from('game_members').update({ background_url: null })
+      .eq('game_id', gid).eq('user_id', userId);
+    rmBtn.disabled = false;
+    if(error) return showBanner('Could not remove background: '+error.message, true);
+    input.value = '';
+    showPreview(null);
+    showBanner('Background removed.');
+  });
+}
+
 // ============================================================
 // Per-player in-game settings (CP-25)
 // ============================================================
@@ -1819,9 +1824,12 @@ async function initPlayerSettings(){
   document.getElementById('psTitle').textContent = `My Settings — ${game.name}`;
 
   const { data: mem } = await sb.from('game_members')
-    .select('display_name').eq('game_id', gid).eq('user_id', profile.id).maybeSingle();
+    .select('display_name, background_url').eq('game_id', gid).eq('user_id', profile.id).maybeSingle();
   const nameInput = document.getElementById('psDisplayName');
   if(nameInput) nameInput.value = mem?.display_name || '';
+
+  // ---- Per-player game background photo (immediate upload/remove) ----
+  setupPlayerBackground(gid, profile.id, mem?.background_url || null);
 
   document.getElementById('psSaveName').addEventListener('click', async ()=>{
     const val = nameInput?.value.trim() || null;
