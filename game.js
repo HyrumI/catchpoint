@@ -402,7 +402,9 @@ function renderLeaderboard(gid, game, memberIds, profilesMap, scores, memberName
     (profilesMap[a.uid]?.username||'').localeCompare(profilesMap[b.uid]?.username||''));
   if(rows.length===0){ host.innerHTML='<div class="muted">No players yet.</div>'; return; }
 
+  const LB_COLLAPSED = 3; // show only the top 3 until expanded
   const frag=document.createDocumentFragment();
+  const extraRows=[];
   rows.forEach((r, i)=>{
     const p = profilesMap[r.uid] || {};
     const name = memberNames[r.uid] || p.display_name || p.username || '?';
@@ -413,6 +415,7 @@ function renderLeaderboard(gid, game, memberIds, profilesMap, scores, memberName
     if(game.show_catch_rate && rateByUser[r.uid] != null) extras.push(`${rateByUser[r.uid].toFixed(1)}/hr`);
     const row=document.createElement('div'); row.className='ex-row'; row.style.cursor='pointer';
     row.setAttribute('data-player', r.uid);
+    if(i >= LB_COLLAPSED){ row.style.display='none'; extraRows.push(row); }
     row.innerHTML=`
       <div class="ex-left" style="align-items:center;">
         <div class="pill-value" style="width:28px; text-align:center;">${i+1}</div>
@@ -427,13 +430,27 @@ function renderLeaderboard(gid, game, memberIds, profilesMap, scores, memberName
   });
   host.appendChild(frag);
 
+  if(extraRows.length){
+    const toggle=document.createElement('button');
+    toggle.className='btn btn-ghost';
+    toggle.style.cssText='width:100%; margin-top:8px;';
+    toggle.textContent=`Show all (${rows.length})`;
+    let expanded=false;
+    toggle.addEventListener('click', ()=>{
+      expanded=!expanded;
+      extraRows.forEach(el=>{ el.style.display = expanded ? '' : 'none'; });
+      toggle.textContent = expanded ? 'Show less' : `Show all (${rows.length})`;
+    });
+    host.appendChild(toggle);
+  }
+
   host.onclick=(e)=>{
     const row=e.target.closest('[data-player]'); if(!row) return;
     location.href=`player.html?id=${gid}&user=${row.getAttribute('data-player')}`;
   };
 }
 
-const FEED_PAGE_SIZE = 10;
+const FEED_PAGE_SIZE = 5;
 
 function renderPagination(current, total, onPage){
   const nav = document.createElement('div');
