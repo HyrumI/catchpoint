@@ -221,7 +221,6 @@ function computeGameScores(game, catches){
 async function initGameView(){
   const profile = await requireProfile(); if(!profile) return;
   fillTopbar(profile, { nameId:'gvName', userId:'gvUser', avatarId:'gvAvatar' });
-  document.getElementById('gvLogout').addEventListener('click', logout);
 
   const gid = gameIdFromUrl();
   if(!gid){ location.href='home.html'; return; }
@@ -752,7 +751,6 @@ async function renderPlayerCarousel(gid, game, targetId){
 async function initPlayer(){
   const profile = await requireProfile(); if(!profile) return;
   fillTopbar(profile, { nameId:'plName', userId:'plUser', avatarId:'plAvatar' });
-  document.getElementById('plLogout').addEventListener('click', logout);
 
   const qs = new URLSearchParams(location.search);
   const gid = qs.get('id'); const targetId = qs.get('user');
@@ -1254,7 +1252,6 @@ function setupGameBackground(gid, game){
 async function initGameSettings(){
   const profile = await requireProfile(); if(!profile) return;
   fillTopbar(profile, { nameId:'gsName', userId:'gsUser', avatarId:'gsAvatar' });
-  document.getElementById('gsLogout').addEventListener('click', logout);
 
   const gid = gameIdFromUrl();
   if(!gid){ location.href='home.html'; return; }
@@ -1807,7 +1804,6 @@ async function removePlayer(gid, userId){
 async function initPlayerSettings(){
   const profile = await requireProfile(); if(!profile) return;
   fillTopbar(profile, { nameId:'psName', userId:'psUser', avatarId:'psAvatar' });
-  document.getElementById('psLogout').addEventListener('click', logout);
 
   const gid = gameIdFromUrl();
   if(!gid){ location.href='home.html'; return; }
@@ -1879,7 +1875,6 @@ function fillDatalist(id, values){
 async function initCatchSubmit(){
   const profile = await requireProfile(); if(!profile) return;
   fillTopbar(profile, { nameId:'csName', userId:'csUser', avatarId:'csAvatar' });
-  document.getElementById('csLogout').addEventListener('click', logout);
 
   const gid = gameIdFromUrl();
   if(!gid){ location.href='home.html'; return; }
@@ -2220,7 +2215,6 @@ async function renderCatchDetail(gid, game, catchId, myId){
 async function initCatchEdit(){
   const profile = await requireProfile(); if(!profile) return;
   fillTopbar(profile, { nameId:'ceName', userId:'ceUser', avatarId:'ceAvatar' });
-  document.getElementById('ceLogout').addEventListener('click', logout);
 
   const qs = new URLSearchParams(location.search);
   const gid = qs.get('id'); const catchId = qs.get('catch');
@@ -2405,7 +2399,6 @@ async function getActiveTrip(gid, userId){
 async function initTrip(){
   const profile = await requireProfile(); if(!profile) return;
   fillTopbar(profile, { nameId:'trName', userId:'trUser', avatarId:'trAvatar' });
-  document.getElementById('trLogout').addEventListener('click', logout);
 
   const gid = gameIdFromUrl();
   if(!gid){ location.href='home.html'; return; }
@@ -2680,7 +2673,6 @@ async function discardTrip(gid, myId, trip){
 async function initTripView(){
   const profile = await requireProfile(); if(!profile) return;
   fillTopbar(profile, { nameId:'tvName', userId:'tvUser', avatarId:'tvAvatar' });
-  document.getElementById('tvLogout').addEventListener('click', logout);
 
   const qs = new URLSearchParams(location.search);
   const gid = qs.get('id'); const tripId = qs.get('trip');
