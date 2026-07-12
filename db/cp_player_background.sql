@@ -1,0 +1,55 @@
+-- ============================================================
+-- Per-player game background
+-- Each member sets their own background photo for a game (in player
+-- settings) instead of the owner setting one game-wide. The old
+-- games.background_url is no longer written or read by the app; it is
+-- left in place (non-destructive) and can be dropped later if desired.
+--
+-- game_members uses TABLE-level grants, so a new nullable column needs no
+-- extra GRANTs (unlike the games table, which is column-level). The
+-- existing member SELECT/UPDATE RLS policies (already used for
+-- display_name) cover reading/writing a member's own background_url.
+-- ============================================================
+alter table public.game_members
+  add column if not exists background_url text;
+
+-- ------------------------------------------------------------
+-- Storage: backgrounds live in the existing public `game-backgrounds`
+-- bucket, now keyed per member at `<game_id>/<user_id>.jpg`
+-- (was `<game_id>.jpg` when it was owner-set).
+--
+-- The bucket policies must let a member write ONLY their own object.
+-- Run these once in Supabase (SQL editor). Adjust/rename to match any
+-- existing policies on storage.objects for this bucket.
+-- ------------------------------------------------------------
+-- A member may write to game-backgrounds/<game_id>/<their uid>.jpg when
+-- they belong to that game. (storage.foldername(name))[1] = game_id and
+-- the filename's uid must equal auth.uid().
+--
+-- drop policy if exists "member bg insert" on storage.objects;
+-- create policy "member bg insert" on storage.objects
+--   for insert to authenticated with check (
+--     bucket_id = 'game-backgrounds'
+--     and (storage.foldername(name))[2] = auth.uid()::text
+--     and exists (
+--       select 1 from public.game_members m
+--       where m.user_id = auth.uid()
+--         and m.game_id::text = (storage.foldername(name))[1]
+--     )
+--   );
+--
+-- drop policy if exists "member bg update" on storage.objects;
+-- create policy "member bg update" on storage.objects
+--   for update to authenticated using (
+--     bucket_id = 'game-backgrounds'
+--     and (storage.foldername(name))[2] = auth.uid()::text
+--   );
+--
+-- drop policy if exists "member bg delete" on storage.objects;
+-- create policy "member bg delete" on storage.objects
+--   for delete to authenticated using (
+--     bucket_id = 'game-backgrounds'
+--     and (storage.foldername(name))[2] = auth.uid()::text
+--   );
+--
+-- The bucket is public, so reads (getPublicUrl) need no policy.
