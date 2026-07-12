@@ -24,13 +24,13 @@ alter table public.game_members
 -- ------------------------------------------------------------
 -- A member may write to game-backgrounds/<game_id>/<their uid>.jpg when
 -- they belong to that game. (storage.foldername(name))[1] = game_id and
--- the filename's uid must equal auth.uid().
+-- storage.filename(name) is "<uid>.jpg", so it must equal auth.uid()||'.jpg'.
 --
 -- drop policy if exists "member bg insert" on storage.objects;
 -- create policy "member bg insert" on storage.objects
 --   for insert to authenticated with check (
 --     bucket_id = 'game-backgrounds'
---     and (storage.foldername(name))[2] = auth.uid()::text
+--     and storage.filename(name) = auth.uid()::text || '.jpg'
 --     and exists (
 --       select 1 from public.game_members m
 --       where m.user_id = auth.uid()
@@ -42,14 +42,14 @@ alter table public.game_members
 -- create policy "member bg update" on storage.objects
 --   for update to authenticated using (
 --     bucket_id = 'game-backgrounds'
---     and (storage.foldername(name))[2] = auth.uid()::text
+--     and storage.filename(name) = auth.uid()::text || '.jpg'
 --   );
 --
 -- drop policy if exists "member bg delete" on storage.objects;
 -- create policy "member bg delete" on storage.objects
 --   for delete to authenticated using (
 --     bucket_id = 'game-backgrounds'
---     and (storage.foldername(name))[2] = auth.uid()::text
+--     and storage.filename(name) = auth.uid()::text || '.jpg'
 --   );
 --
 -- The bucket is public, so reads (getPublicUrl) need no policy.
