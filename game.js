@@ -662,14 +662,17 @@ async function renderGameCarousel(gid, game, scoreCatches, scores){
   (highlightRes.data||[]).forEach(c=>{ photoData[c.id]=c; });
 
   let recentAdded = 0;
+  const recentOrder = [];   // ids tagged "Recent", most-recent first
   for(const c of (recentRes.data||[])){
     if(recentAdded >= 5) break;
     if(!(c.catch_photos||[]).length) continue;
     if(!photoData[c.id]) photoData[c.id] = c;
-    if(!tagMap[c.id]){ tagMap[c.id] = ['Recent']; recentAdded++; }
+    if(!tagMap[c.id]){ tagMap[c.id] = ['Recent']; recentOrder.push(c.id); recentAdded++; }
   }
 
-  const items = Object.keys(tagMap).map(id=>{
+  // Lead with the 5 most recent catches, then the First/Record highlights.
+  const orderedIds = [...recentOrder, ...highlightIds];
+  const items = orderedIds.map(id=>{
     const c = photoData[id]||{};
     const photo = (c.catch_photos||[])[0]?.url||null;
     return { id, tags: tagMap[id], photo, species: c.species?.name||'?' };
