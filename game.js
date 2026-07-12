@@ -847,10 +847,49 @@ async function initPlayer(){
   });
 
   renderSpeciesCounts('plStats', scoreCatches||[], targetId);
+  renderPlayerTrips(gid, targetId);
   await Promise.all([
     renderPlayerCarousel(gid, game, targetId),
     rerender(0)
   ]);
+}
+
+// CP-16.4: humanize a minute count -> "2h 15m" / "45m" / "0m"
+function formatDuration(mins){
+  const m = Math.max(0, Math.round(mins));
+  const h = Math.floor(m / 60), r = m % 60;
+  return h ? `${h}h ${r}m` : `${r}m`;
+}
+
+// CP-16.4: collapsible list of a player's ended trips on the player page.
+async function renderPlayerTrips(gid, targetId){
+  const host = document.getElementById('plTrips'); if(!host) return;
+  const panel = document.getElementById('plTripsPanel');
+  const summary = document.getElementById('plTripsSummary');
+  const { data: trips } = await sb.from('trips')
+    .select('id, name, location, started_at, ended_at, catches(count)')
+    .eq('game_id', gid).eq('user_id', targetId).eq('status', 'ended')
+    .order('started_at', { ascending: false });
+  const ts = trips || [];
+  if(panel) panel.style.display = ts.length ? '' : 'none';
+  if(!ts.length){ host.innerHTML = ''; return; }
+  host.innerHTML = ts.map(t=>{
+    const n = t.catches?.[0]?.count ?? 0;
+    const dur = (t.started_at && t.ended_at)
+      ? formatDuration((new Date(t.ended_at) - new Date(t.started_at)) / 60000) : '';
+    return `<a class="ex-row" style="cursor:pointer; text-decoration:none; color:inherit;" href="trip-view.html?id=${gid}&trip=${t.id}">
+      <div class="ex-left"><div>
+        <div><strong>${esc(t.name || 'Unnamed trip')}</strong></div>
+        <div class="muted small">${formatTime(t.started_at)}${t.location ? ' · '+esc(t.location) : ''}</div>
+      </div></div>
+      <div class="muted small" style="text-align:right;">${n} catch${n===1?'':'es'}${dur ? '<br>'+dur : ''}</div>
+    </a>`;
+  }).join('');
+  if(panel && summary){
+    const setLabel = ()=>{ summary.textContent = `${panel.open ? 'Hide' : 'Show'} trips (${ts.length})`; };
+    setLabel();
+    panel.ontoggle = setLabel;
+  }
 }
 
 // CP-22: month calendar for a player's catches. `counts` maps 'YYYY-MM-DD'
@@ -2620,6 +2659,59 @@ async function discardTrip(gid, myId, trip){
   location.href = `game.html?id=${gid}`;
 }
 
+// CP-16.4: read-only detail for one trip — summary + its catches.
+async function initTripView(){
+  const profile = await requireProfile(); if(!profile) return;
+  fillTopbar(profile, { nameId:'tvName', userId:'tvUser', avatarId:'tvAvatar' });
+  document.getElementById('tvLogout').addEventListener('click', logout);
+
+  const qs = new URLSearchParams(location.search);
+  const gid = qs.get('id'); const tripId = qs.get('trip');
+  if(!gid || !tripId){ location.href='home.html'; return; }
+  const game = await loadGame(gid);
+  if(!game){ showBanner('Game not found.', true); return; }
+  if(!(await isMember(gid, profile.id))){ showBanner('You are not a member of this game.', true); return; }
+
+  const { data: trip } = await sb.from('trips').select('*').eq('id', tripId).maybeSingle();
+  if(!trip || trip.game_id !== gid){ showBanner('Trip not found.', true); return; }
+  document.getElementById('tvBack').href = `player.html?id=${gid}&user=${trip.user_id}`;
+  document.getElementById('tvTitle').textContent = trip.name || 'Unnamed trip';
+
+  const { data: catches } = await sb.from('catches')
+    .select('id, weight, length, caught_at, status, species(name), catch_photos(url)')
+    .eq('trip_id', tripId).order('caught_at');
+  const cs = catches || [];
+
+  const dur = (trip.started_at && trip.ended_at)
+    ? formatDuration((new Date(trip.ended_at) - new Date(trip.started_at)) / 60000) : '—';
+  const meta = [formatTime(trip.started_at)];
+  if(trip.ended_at) meta.push(`ended ${formatTime(trip.ended_at)}`);
+  meta.push(`${dur} fished`, `${cs.length} catch${cs.length===1?'':'es'}`);
+  if(trip.location) meta.push(esc(trip.location));
+  document.getElementById('tvMeta').innerHTML =
+    `<div class="muted small">${meta.join(' · ')}</div>` +
+    (trip.notes ? `<p style="margin:8px 0 0;">${esc(trip.notes)}</p>` : '');
+
+  const host = document.getElementById('tvCatches');
+  if(!cs.length){ host.innerHTML = '<div class="muted">Skunked — no catches this trip.</div>'; return; }
+  const urlMap = await signedUrls(cs.map(c=>c.catch_photos?.[0]?.url));
+  host.innerHTML = cs.map(c=>{
+    const path = c.catch_photos?.[0]?.url;
+    const url = path ? urlMap[path] : null;
+    const bits = [];
+    if(c.weight != null) bits.push(`${c.weight} ${game.weight_unit}`);
+    if(c.length != null) bits.push(`${c.length} ${game.length_unit}`);
+    return `<a class="ex-row" style="cursor:pointer; text-decoration:none; color:inherit;" href="game.html?id=${gid}&catch=${c.id}">
+      <div class="ex-left">
+        ${url ? `<img class="ex-avatar" style="width:56px;height:56px;" src="${url}" alt=""/>` : ''}
+        <div>
+          <div><strong>${esc(c.species?.name || '?')}</strong>${bits.length?` <span class="muted small">${bits.join(' · ')}</span>`:''}</div>
+          <div class="muted small">${formatTime(c.caught_at)}</div>
+        </div>
+      </div></a>`;
+  }).join('');
+}
+
 window.GamePages = {
   initGameView,
   initGameSettings,
@@ -2627,5 +2719,6 @@ window.GamePages = {
   initPlayer,
   initPlayerSettings,
   initCatchEdit,
-  initTrip
+  initTrip,
+  initTripView
 };

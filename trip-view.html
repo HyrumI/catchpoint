@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Trip</title>
+  <link rel="icon" href="data:;base64,=" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <img id="tvAvatar" class="topbar-avatar" alt="Your avatar"/>
+      <div class="topbar-user">
+        <div id="tvName" class="topbar-name">Hi!</div>
+        <div id="tvUser" class="topbar-username">@user</div>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <a id="tvBack" class="btn btn-ghost" href="#">Back</a>
+      <a class="btn btn-ghost" href="home.html">Home</a>
+      <button id="tvLogout" class="btn btn-ghost">Log out</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div class="card">
+      <div id="banner" class="banner" style="display:none;"></div>
+      <h1 id="tvTitle" style="margin-bottom:6px;">Trip</h1>
+      <div id="tvMeta"></div>
+
+      <h2 style="margin:18px 0 8px;">Catches</h2>
+      <div id="tvCatches" class="stack"></div>
+    </div>
+  </main>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="supabase.js"></script>
+  <script src="auth.js"></script>
+  <script src="game.js"></script>
+  <script>GamePages.initTripView();</script>
+</body>
+</html>
