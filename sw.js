@@ -6,14 +6,14 @@
 // always hit the network. Bump CACHE (v1 -> v2) to push a shell update to
 // already-installed clients.
 // ============================================================
-const CACHE = 'catchpoint-v3';
+const CACHE = 'catchpoint-v4';
 
 // App shell — precached on install so an offline/airplane-mode launch opens the
 // app instead of the browser error page. Data still requires the network.
 const SHELL = [
   'index.html', 'login.html', 'signup.html', 'home.html', 'profile.html',
   'create-game.html', 'join-games.html', 'game.html', 'game-settings.html',
-  'catch-submit.html', 'catch.html', 'catch-edit.html', 'player.html',
+  'catch-submit.html', 'catch.html', 'catch-edit.html', 'player.html', 'trip.html',
   'player-settings.html', 'style.css', 'supabase.js', 'auth.js', 'game.js',
   'manifest.json', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png'
 ];

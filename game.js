@@ -269,6 +269,11 @@ async function initGameView(){
     if(isViewer || !isActive) submitLink.style.display='none';
     else submitLink.href=`catch-submit.html?id=${gid}`;
   }
+  const tripLink = document.getElementById('tripLink');   // CP-16
+  if(tripLink){
+    if(isViewer || !isActive) tripLink.style.display='none';
+    else { tripLink.href=`trip.html?id=${gid}`; tripLink.style.display=''; }
+  }
   const myLink = document.getElementById('myCatchesLink');
   if(myLink){ if(!isViewer) myLink.href=`player.html?id=${gid}&user=${profile.id}`; else myLink.style.display='none'; }
   const mySettingsLink = document.getElementById('mySettingsLink');
@@ -2287,11 +2292,288 @@ async function handleCatchDelete(gid, catchId, catchPhotos, myId){
   location.href = `player.html?id=${gid}&user=${myId}`;
 }
 
+// ============================================================
+// Trips (CP-16.2 / 16.3) — active session, quick-add, finalize.
+// Quick-added catches are drafts in trip_entries (caught_at stamped live).
+// "End trip" validates each against the game's required fields and inserts
+// real catches (carrying caught_at + trip_id); 0 entries = a skunked trip.
+// ============================================================
+let _tripSpecies = [];
+
+async function getActiveTrip(gid, userId){
+  const { data } = await sb.from('trips').select('*')
+    .eq('game_id', gid).eq('user_id', userId).eq('status', 'active').maybeSingle();
+  return data || null;
+}
+
+async function initTrip(){
+  const profile = await requireProfile(); if(!profile) return;
+  fillTopbar(profile, { nameId:'trName', userId:'trUser', avatarId:'trAvatar' });
+  document.getElementById('trLogout').addEventListener('click', logout);
+
+  const gid = gameIdFromUrl();
+  if(!gid){ location.href='home.html'; return; }
+  const game = await loadGame(gid);
+  if(!game){ showBanner('Game not found.', true); return; }
+  const role = await getMemberRole(gid, profile.id);
+  if(!role){ showBanner('You are not a member of this game.', true); return; }
+  if(role === 'viewer'){ location.href = `game.html?id=${gid}`; return; }
+
+  document.getElementById('trBack').href = `game.html?id=${gid}`;
+  document.getElementById('trTitle').textContent = 'Trip — ' + game.name;
+
+  const { data: species } = await sb.from('species')
+    .select('id, name').eq('game_id', gid).eq('status','active').order('name');
+  _tripSpecies = species || [];
+
+  renderTripScreen(gid, game, profile.id, await getActiveTrip(gid, profile.id));
+}
+
+function renderTripScreen(gid, game, myId, trip){
+  const startEl  = document.getElementById('trStart');
+  const activeEl = document.getElementById('trActive');
+  const isActive = (game.status || 'active') === 'active';
+
+  if(!trip){
+    startEl.style.display = ''; activeEl.style.display = 'none';
+    const btn = document.getElementById('trStartBtn');
+    btn.onclick = async ()=>{
+      if(!isActive) return showBanner('This game is not accepting catches right now.', true);
+      btn.disabled = true;
+      const loc = document.getElementById('trLocation').value.trim() || null;
+      const notes = document.getElementById('trNotes').value.trim() || null;
+      const { data, error } = await sb.from('trips')
+        .insert({ game_id: gid, user_id: myId, location: loc, notes }).select('*').single();
+      btn.disabled = false;
+      if(error) return showBanner('Could not start trip: '+error.message, true);
+      renderTripScreen(gid, game, myId, data);
+    };
+    return;
+  }
+
+  startEl.style.display = 'none'; activeEl.style.display = '';
+  document.getElementById('trMeta').textContent =
+    `Started ${formatTime(trip.started_at)}${trip.location ? ' · '+trip.location : ''}`;
+
+  document.getElementById('trQuickAdd').onclick = async ()=>{
+    const { error } = await sb.from('trip_entries').insert({ trip_id: trip.id });
+    if(error) return showBanner('Could not add: '+error.message, true);
+    renderTripEntries(gid, game, myId, trip);
+  };
+  document.getElementById('trEndBtn').onclick     = ()=> endTrip(gid, game, myId, trip);
+  document.getElementById('trDiscardBtn').onclick = ()=> discardTrip(gid, myId, trip);
+
+  renderTripEntries(gid, game, myId, trip);
+}
+
+// Which game-required fields is this entry still missing? null = ready to submit.
+function entryMissing(e, game){
+  const miss = [];
+  if(!e.species_id) miss.push('species');
+  if(game.weight_required && e.weight == null) miss.push('weight');
+  if(game.length_required && e.length == null) miss.push('length');
+  if(!e.photo_url) miss.push('photo');
+  return miss.length ? miss.join(', ') : null;
+}
+
+async function renderTripEntries(gid, game, myId, trip){
+  const host = document.getElementById('trEntries'); if(!host) return;
+  const { data: entries } = await sb.from('trip_entries')
+    .select('id, caught_at, species_id, weight, length, bait, location, photo_url, species(name)')
+    .eq('trip_id', trip.id).order('caught_at');
+  const es = entries || [];
+  document.getElementById('trCount').textContent = es.length;
+
+  const urlMap = await signedUrls(es.map(e=>e.photo_url));
+  host.innerHTML = es.length ? '' : '<div class="muted">No catches yet — tap “Quick add a catch” each time you land one.</div>';
+  const frag = document.createDocumentFragment();
+  let incomplete = 0;
+  es.forEach(e=>{
+    const miss = entryMissing(e, game);
+    if(miss) incomplete++;
+    const url = e.photo_url ? urlMap[e.photo_url] : null;
+    const bits = [];
+    if(e.weight != null) bits.push(`${e.weight} ${game.weight_unit}`);
+    if(e.length != null) bits.push(`${e.length} ${game.length_unit}`);
+    const row = document.createElement('div');
+    row.className = 'ex-row' + (miss ? ' ex-row--challenged' : '');
+    row.innerHTML = `
+      <div class="ex-left">
+        ${url ? `<img class="ex-avatar" style="width:56px;height:56px;" src="${url}" alt=""/>`
+              : '<div class="ex-avatar" style="width:56px;height:56px;display:flex;align-items:center;justify-content:center;font-size:1.3rem;">📷</div>'}
+        <div>
+          <div><strong>${esc(e.species?.name || 'Needs details')}</strong>${bits.length?` <span class="muted small">${bits.join(' · ')}</span>`:''}</div>
+          <div class="muted small">${formatTime(e.caught_at)}</div>
+          ${miss ? `<div class="small" style="color:var(--warn);">needs: ${esc(miss)}</div>`
+                 : '<div class="small" style="color:var(--accent-2);">ready</div>'}
+        </div>
+      </div>
+      <div class="row" style="gap:6px;">
+        <button class="btn btn-ghost" data-edit="${e.id}">Edit</button>
+        <button class="btn btn-danger" data-del="${e.id}">✕</button>
+      </div>`;
+    frag.appendChild(row);
+  });
+  host.appendChild(frag);
+
+  const hint = document.getElementById('trEndHint');
+  if(es.length === 0){ hint.textContent = 'Ending now records a skunked trip (no catches).'; hint.style.color = 'var(--muted)'; }
+  else if(incomplete){ hint.textContent = `${incomplete} catch${incomplete>1?'es':''} still need required details before you can submit.`; hint.style.color = 'var(--warn)'; }
+  else { hint.textContent = 'All catches ready to submit.'; hint.style.color = 'var(--accent-2)'; }
+
+  host.onclick = (ev)=>{
+    const editBtn = ev.target.closest('button[data-edit]');
+    if(editBtn){ const e = es.find(x=>x.id===editBtn.dataset.edit); if(e) openEntryEdit(gid, game, myId, trip, e); return; }
+    const delBtn = ev.target.closest('button[data-del]');
+    if(delBtn){ deleteEntry(gid, game, myId, trip, es.find(x=>x.id===delBtn.dataset.del)); }
+  };
+}
+
+async function deleteEntry(gid, game, myId, trip, e){
+  if(!e || !confirm('Remove this catch from the trip?')) return;
+  if(e.photo_url) await sb.storage.from('catch-photos').remove([e.photo_url]);
+  const { error } = await sb.from('trip_entries').delete().eq('id', e.id);
+  if(error) return showBanner('Could not remove: '+error.message, true);
+  renderTripEntries(gid, game, myId, trip);
+}
+
+function ensureEntryModal(){
+  let ov = document.getElementById('entryModal');
+  if(ov) return ov;
+  ov = document.createElement('div');
+  ov.id = 'entryModal'; ov.className = 'modal-overlay';
+  ov.innerHTML = `<div class="modal-card" role="dialog" aria-modal="true" aria-label="Edit catch">
+      <button type="button" class="modal-close" aria-label="Close">✕</button>
+      <div id="entryModalBody"></div>
+    </div>`;
+  document.body.appendChild(ov);
+  const close = ()=>{ ov.style.display='none'; document.body.classList.remove('modal-open'); };
+  ov.querySelector('.modal-close').addEventListener('click', close);
+  ov.addEventListener('click', e=>{ if(e.target===ov) close(); });
+  document.addEventListener('keydown', e=>{ if(e.key==='Escape' && ov.style.display==='flex') close(); });
+  return ov;
+}
+
+function openEntryEdit(gid, game, myId, trip, entry){
+  const ov = ensureEntryModal();
+  const speciesOpts = '<option value="">Select a species…</option>'
+    + _tripSpecies.map(s=>`<option value="${s.id}"${s.id===entry.species_id?' selected':''}>${esc(s.name)}</option>`).join('')
+    + '<option value="__other__">Other (type a new one)…</option>';
+  document.getElementById('entryModalBody').innerHTML = `
+    <h2 style="margin-top:0;">Catch details</h2>
+    <div class="muted small" style="margin-bottom:10px;">${formatTime(entry.caught_at)}</div>
+    <div id="entryBanner" class="banner" style="display:none;"></div>
+    <div><label>Photo${entry.photo_url?'':' *'}</label>
+      <input id="enPhoto" type="file" accept="image/*"/>
+      <img id="enPreview" style="width:120px;height:120px;object-fit:cover;border-radius:12px;border:1px solid var(--line);margin-top:8px;display:none;"/></div>
+    <div style="margin-top:10px;"><label>Species</label><select id="enSpecies">${speciesOpts}</select></div>
+    <div id="enOtherWrap" style="display:none;margin-top:8px;"><label>New species name</label><input id="enOther" type="text" placeholder="e.g. Bluegill"/></div>
+    <div style="margin-top:10px;"><label>Weight${game.weight_required?' *':''}</label>
+      <div class="row" style="gap:8px;"><input id="enWeight" type="number" step="0.01" style="flex:1;" value="${entry.weight ?? ''}"/>
+        <select id="enWUnit" style="width:auto;"><option value="lb">lb</option><option value="kg">kg</option><option value="oz">oz</option></select></div></div>
+    <div style="margin-top:10px;"><label>Length${game.length_required?' *':''}</label>
+      <div class="row" style="gap:8px;"><input id="enLength" type="number" step="0.01" style="flex:1;" value="${entry.length ?? ''}"/>
+        <select id="enLUnit" style="width:auto;"><option value="in">in</option><option value="cm">cm</option></select></div></div>
+    <div style="margin-top:10px;"><label>Bait / lure (optional)</label><input id="enBait" type="text" value="${entry.bait?esc(entry.bait):''}"/></div>
+    <div style="margin-top:10px;"><label>Location (optional)</label><input id="enLoc" type="text" value="${entry.location?esc(entry.location):''}"/></div>
+    <button id="enSave" class="btn btn-block" style="margin-top:14px;">Save</button>`;
+  ov.style.display = 'flex'; document.body.classList.add('modal-open');
+
+  const prev = document.getElementById('enPreview');
+  if(entry.photo_url) signedUrl(entry.photo_url).then(u=>{ if(u){ prev.src=u; prev.style.display='block'; } });
+  document.getElementById('enWUnit').value = game.weight_unit;
+  document.getElementById('enLUnit').value = game.length_unit;
+  const sel = document.getElementById('enSpecies');
+  const otherWrap = document.getElementById('enOtherWrap');
+  sel.addEventListener('change', ()=>{ otherWrap.style.display = sel.value==='__other__' ? '' : 'none'; });
+  const fileInput = document.getElementById('enPhoto');
+  fileInput.addEventListener('change', ()=>{ const f=fileInput.files[0]; if(f) fileToDataURL(f).then(u=>{ prev.src=u; prev.style.display='block'; }); });
+  document.getElementById('enSave').onclick = ()=> saveEntry(gid, game, myId, trip, entry, ov);
+}
+
+async function saveEntry(gid, game, myId, trip, entry, ov){
+  const err = (m)=>{ const b=document.getElementById('entryBanner'); if(b){ b.textContent=m; b.className='banner err'; b.style.display=''; } };
+  const btn = document.getElementById('enSave'); btn.disabled = true;
+  const done = ()=>{ btn.disabled = false; };
+
+  const selVal = document.getElementById('enSpecies').value;
+  const otherName = document.getElementById('enOther').value;
+  const wStr = document.getElementById('enWeight').value.trim();
+  const lStr = document.getElementById('enLength').value.trim();
+  const file = document.getElementById('enPhoto').files[0];
+
+  const weightRaw = wStr ? parseFloat(wStr) : null;
+  const lengthRaw = lStr ? parseFloat(lStr) : null;
+  if(wStr && !Number.isFinite(weightRaw)){ done(); return err('Weight must be a number.'); }
+  if(lStr && !Number.isFinite(lengthRaw)){ done(); return err('Length must be a number.'); }
+
+  const update = {
+    weight: weightRaw !== null ? convertWeight(weightRaw, document.getElementById('enWUnit').value, game.weight_unit) : null,
+    length: lengthRaw !== null ? convertLength(lengthRaw, document.getElementById('enLUnit').value, game.length_unit) : null,
+    bait: document.getElementById('enBait').value.trim() || null,
+    location: document.getElementById('enLoc').value.trim() || null
+  };
+
+  if(selVal){
+    const r = await resolveSpeciesId(gid, selVal, otherName, myId);
+    if(r.error){ done(); return err(r.error); }
+    update.species_id = r.id;
+  }
+
+  if(file){
+    const compressed = await compressImage(file);
+    const path = `${gid}/trip-${trip.id}/${entry.id}-${crypto.randomUUID()}.jpg`;
+    const up = await sb.storage.from('catch-photos').upload(path, compressed, { contentType:'image/jpeg' });
+    if(up.error){ done(); return err('Photo upload failed: '+up.error.message); }
+    if(entry.photo_url) await sb.storage.from('catch-photos').remove([entry.photo_url]);
+    update.photo_url = path;
+  }
+
+  const { error } = await sb.from('trip_entries').update(update).eq('id', entry.id);
+  if(error){ done(); return err('Could not save: '+error.message); }
+  ov.style.display='none'; document.body.classList.remove('modal-open');
+  renderTripEntries(gid, game, myId, trip);
+}
+
+async function endTrip(gid, game, myId, trip){
+  const { data: entries } = await sb.from('trip_entries')
+    .select('id, caught_at, species_id, weight, length, bait, location, photo_url').eq('trip_id', trip.id).order('caught_at');
+  const es = entries || [];
+  const incomplete = es.filter(e=> entryMissing(e, game));
+  if(incomplete.length) return showBanner(`${incomplete.length} catch(es) still need required details — edit them before submitting.`, true);
+  if(es.length === 0 && !confirm('End this trip with no catches? It will be recorded as a skunked trip.')) return;
+
+  const endBtn = document.getElementById('trEndBtn'); endBtn.disabled = true;
+  for(const e of es){
+    const { data: created, error } = await sb.from('catches').insert({
+      game_id: gid, user_id: myId, species_id: e.species_id,
+      weight: e.weight, length: e.length, bait: e.bait, location: e.location,
+      status: 'approved', caught_at: e.caught_at, time_manual: false, trip_id: trip.id
+    }).select('id').single();
+    if(error){ endBtn.disabled=false; return showBanner('Could not submit a catch: '+error.message, true); }
+    if(e.photo_url) await sb.from('catch_photos').insert({ catch_id: created.id, url: e.photo_url, uploaded_by: myId });
+  }
+  await sb.from('trip_entries').delete().eq('trip_id', trip.id);
+  await sb.from('trips').update({ status:'ended', ended_at: new Date().toISOString() }).eq('id', trip.id);
+  location.href = `player.html?id=${gid}&user=${myId}`;
+}
+
+async function discardTrip(gid, myId, trip){
+  if(!confirm('Discard this trip and everything logged in it? This cannot be undone.')) return;
+  const { data: entries } = await sb.from('trip_entries').select('photo_url').eq('trip_id', trip.id);
+  const paths = (entries||[]).map(e=>e.photo_url).filter(Boolean);
+  if(paths.length) await sb.storage.from('catch-photos').remove(paths);
+  await sb.from('trip_entries').delete().eq('trip_id', trip.id);
+  await sb.from('trips').delete().eq('id', trip.id);
+  location.href = `game.html?id=${gid}`;
+}
+
 window.GamePages = {
   initGameView,
   initGameSettings,
   initCatchSubmit,
   initPlayer,
   initPlayerSettings,
-  initCatchEdit
+  initCatchEdit,
+  initTrip
 };
