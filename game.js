@@ -13,7 +13,7 @@ function gameIdFromUrl(){ return new URLSearchParams(location.search).get('id');
 
 async function loadGame(id){
   const { data, error } = await sb.from('games')
-    .select('id, name, owner_id, has_password, status, background_url, first_catch_bonus, first_catch_enabled, record_bonus, record_enabled, record_margin, big_fish_enabled, big_fish_bonus, big_fish_threshold, weight_required, weight_unit, length_required, length_unit, show_species_count, show_total_catches, show_biggest_fish, join_code, code_visible_to_members, created_at')
+    .select('id, name, owner_id, has_password, status, background_url, first_catch_bonus, first_catch_enabled, record_bonus, record_enabled, record_margin, big_fish_enabled, big_fish_bonus, big_fish_threshold, weight_required, weight_unit, length_required, length_unit, show_species_count, show_total_catches, show_biggest_fish, show_catch_rate, min_trip_minutes, join_code, code_visible_to_members, created_at')
     .eq('id', id).single();
   if(error) return null;
   applyGameBg(data);
@@ -303,7 +303,7 @@ async function refreshGameBoards(gid, game, myId, isViewer){
   // Lightweight query for scoring — no photos, no display-only fields
   const [{ data: scoreCatches }, { data: mem }] = await Promise.all([
     sb.from('catches')
-      .select('id, user_id, weight, caught_at, time_manual, status, species(id, name, status, points, big_fish_threshold)')
+      .select('id, user_id, weight, caught_at, time_manual, status, trip_id, species(id, name, status, points, big_fish_threshold)')
       .eq('game_id', gid),
     sb.from('game_members').select('user_id, role, display_name').eq('game_id', gid)
   ]);
@@ -312,7 +312,14 @@ async function refreshGameBoards(gid, game, myId, isViewer){
   (mem||[]).forEach(m=>{ if(m.display_name) memberNames[m.user_id]=m.display_name; });
   const scores = computeGameScores(game, scoreCatches||[]);
   const profilesMap = await fetchProfiles(playerIds);
-  renderLeaderboard(gid, game, playerIds, profilesMap, scores, memberNames);
+  // CP-16.5: catch-rate stat over qualifying trips (duration >= min_trip_minutes)
+  let rateByUser = {};
+  if(game.show_catch_rate){
+    const { data: trips } = await sb.from('trips')
+      .select('id, user_id, started_at, ended_at').eq('game_id', gid).eq('status','ended');
+    rateByUser = computeCatchRate(trips||[], scoreCatches||[], game.min_trip_minutes);
+  }
+  renderLeaderboard(gid, game, playerIds, profilesMap, scores, memberNames, rateByUser);
   renderSpeciesCounts('gameStats', scoreCatches||[]);
   await Promise.all([
     renderFeed(gid, game, scores, myId, 0, isViewer),
@@ -352,7 +359,34 @@ function renderSpeciesCounts(hostId, catches, userId){
   }
 }
 
-function renderLeaderboard(gid, game, memberIds, profilesMap, scores, memberNames={}){
+// CP-16.5: catches-per-hour per player, counting only trips whose duration is
+// at least min_trip_minutes (anti-banking) and the catches logged in them.
+// Returns { userId -> catches/hour } for users with at least one qualifying trip.
+function computeCatchRate(trips, catches, minMinutes){
+  const min = Number(minMinutes) || 0;
+  const qualTripUser = {};    // tripId -> user_id (qualifying trips only)
+  const hoursByUser = {};     // user_id -> total qualifying hours
+  for(const t of trips){
+    if(!t.started_at || !t.ended_at) continue;
+    const mins = (new Date(t.ended_at) - new Date(t.started_at)) / 60000;
+    if(!(mins >= min) || mins <= 0) continue;
+    qualTripUser[t.id] = t.user_id;
+    hoursByUser[t.user_id] = (hoursByUser[t.user_id] || 0) + mins / 60;
+  }
+  const catchesByUser = {};
+  for(const c of catches){
+    if(!c.trip_id || !(c.trip_id in qualTripUser)) continue;
+    if(c.status && c.status !== 'approved') continue;
+    catchesByUser[c.user_id] = (catchesByUser[c.user_id] || 0) + 1;
+  }
+  const rate = {};
+  for(const u in hoursByUser){
+    if(hoursByUser[u] > 0) rate[u] = (catchesByUser[u] || 0) / hoursByUser[u];
+  }
+  return rate;
+}
+
+function renderLeaderboard(gid, game, memberIds, profilesMap, scores, memberNames={}, rateByUser={}){
   const host = document.getElementById('leaderboard'); if(!host) return;
   host.innerHTML='';
   const rows = memberIds.map(uid=>{
@@ -371,6 +405,7 @@ function renderLeaderboard(gid, game, memberIds, profilesMap, scores, memberName
     if(game.show_species_count) extras.push(`${r.distinct} species`);
     if(game.show_total_catches) extras.push(`${r.total} catches`);
     if(game.show_biggest_fish && r.biggest) extras.push(`biggest ${r.biggest.weight} ${game.weight_unit}`);
+    if(game.show_catch_rate && rateByUser[r.uid] != null) extras.push(`${rateByUser[r.uid].toFixed(1)}/hr`);
     const row=document.createElement('div'); row.className='ex-row'; row.style.cursor='pointer';
     row.setAttribute('data-player', r.uid);
     row.innerHTML=`
@@ -1000,6 +1035,8 @@ const GAME_FIELDS = [
   ['setShowSpecies',   'checked',  'show_species_count'],
   ['setShowTotal',     'checked',  'show_total_catches'],
   ['setShowBiggest',   'checked',  'show_biggest_fish'],
+  ['setShowCatchRate', 'checked',  'show_catch_rate'],
+  ['setMinTripMinutes','intzero',  'min_trip_minutes'],
   ['setJoinCode',      'joincode', 'join_code'],
   ['setCodeVisible',   'checked',  'code_visible_to_members'],
 ];
@@ -1018,6 +1055,7 @@ function readField(id, type){
   const el = document.getElementById(id);
   if(type==='checked')  return el.checked;
   if(type==='int')    { const n = parseInt(el.value, 10);  return Number.isFinite(n) ? n : null; }
+  if(type==='intzero'){ const n = parseInt(el.value, 10);  return Number.isFinite(n) && n > 0 ? n : 0; } // NOT NULL, floor 0
   if(type==='float')  { const n = parseFloat(el.value);    return Number.isFinite(n) ? n : null; }
   if(type==='floatnull'){ const v = el.value.trim(); if(!v) return null; const n = parseFloat(v); return Number.isFinite(n) ? n : null; }
   if(type==='joincode') return el.value.trim() || null;
@@ -1175,6 +1213,8 @@ async function initGameSettings(){
   document.getElementById('setShowSpecies').checked     = game.show_species_count;
   document.getElementById('setShowTotal').checked       = game.show_total_catches;
   document.getElementById('setShowBiggest').checked     = game.show_biggest_fish;
+  document.getElementById('setShowCatchRate').checked   = !!game.show_catch_rate;
+  document.getElementById('setMinTripMinutes').value    = game.min_trip_minutes ?? 0;
   document.getElementById('setJoinCode').value          = game.join_code || '';
   document.getElementById('setCodeVisible').checked     = !!game.code_visible_to_members;
   document.getElementById('setFirstCatchEnabled').checked = game.first_catch_enabled !== false;
