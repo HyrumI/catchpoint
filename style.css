@@ -142,12 +142,16 @@ input[type="file"]{
 
 /* ====== HUD ====== */
 .hud{
-  display:flex; align-items:center; justify-content:space-between;
-  gap:16px; padding:8px 0 6px;
+  display:flex; flex-direction:column; align-items:stretch;
+  gap:12px; padding:8px 0 6px;
   border-bottom:1px solid var(--line);
 }
 .hud .title{display:flex;align-items:baseline;gap:10px;font-weight:700}
 .stats{display:flex;gap:10px;flex-wrap:wrap}
+/* In-game HUD action buttons: 2-column grid, manage button spans full width */
+.hud-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.hud-actions .btn{margin:0;justify-content:center;text-align:center}
+.hud-actions #manageLink{grid-column:1 / -1}
 
 /* Pills */
 .pill{
