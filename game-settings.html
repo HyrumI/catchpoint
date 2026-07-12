@@ -140,7 +140,19 @@
             <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;">
               <input id="setShowBiggest" type="checkbox" style="width:auto;"/> Biggest fish
             </label>
+            <label style="flex-direction:row; align-items:center; gap:8px; font-weight:600;">
+              <input id="setShowCatchRate" type="checkbox" style="width:auto;"/> Catch rate (per hour)
+            </label>
           </div>
+        </section>
+
+        <section class="section" style="margin-top:12px;">
+          <h2 style="margin-top:0;">Trips</h2>
+          <p class="small">Minimum trip length that counts toward the catch-rate stat. Trips shorter
+            than this are ignored so players can't bank catches and dump them in one quick trip.</p>
+          <label>Minimum trip length (minutes)
+            <input id="setMinTripMinutes" type="number" min="0" step="1" style="max-width:160px;"/>
+          </label>
         </section>
 
         <div class="row" style="margin-top:16px; position:sticky; bottom:0; padding:12px 0; background:var(--card);">
