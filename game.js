@@ -2380,10 +2380,11 @@ function renderTripScreen(gid, game, myId, trip){
     btn.onclick = async ()=>{
       if(!isActive) return showBanner('This game is not accepting catches right now.', true);
       btn.disabled = true;
+      const name = document.getElementById('trTripName').value.trim() || null;
       const loc = document.getElementById('trLocation').value.trim() || null;
       const notes = document.getElementById('trNotes').value.trim() || null;
       const { data, error } = await sb.from('trips')
-        .insert({ game_id: gid, user_id: myId, location: loc, notes }).select('*').single();
+        .insert({ game_id: gid, user_id: myId, name, location: loc, notes }).select('*').single();
       btn.disabled = false;
       if(error) return showBanner('Could not start trip: '+error.message, true);
       renderTripScreen(gid, game, myId, data);
@@ -2392,8 +2393,19 @@ function renderTripScreen(gid, game, myId, trip){
   }
 
   startEl.style.display = 'none'; activeEl.style.display = '';
-  document.getElementById('trMeta').textContent =
-    `Started ${formatTime(trip.started_at)}${trip.location ? ' · '+trip.location : ''}`;
+  document.getElementById('trMeta').innerHTML =
+    `<strong style="color:var(--text);font-size:1rem;">${esc(trip.name || 'Unnamed trip')}</strong>
+     <button class="btn btn-ghost" id="trRename" style="padding:2px 8px;font-size:.78rem;">Rename</button>
+     <br>Started ${formatTime(trip.started_at)}${trip.location ? ' · '+esc(trip.location) : ''}`;
+  document.getElementById('trRename').onclick = async ()=>{
+    const nn = window.prompt('Trip name:', trip.name || '');
+    if(nn === null) return;
+    const val = nn.trim() || null;
+    const { error } = await sb.from('trips').update({ name: val }).eq('id', trip.id);
+    if(error) return showBanner('Could not rename: '+error.message, true);
+    trip.name = val;
+    renderTripScreen(gid, game, myId, trip);
+  };
 
   document.getElementById('trQuickAdd').onclick = async ()=>{
     const { error } = await sb.from('trip_entries').insert({ trip_id: trip.id });
