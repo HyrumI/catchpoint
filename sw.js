@@ -6,7 +6,7 @@
 // always hit the network. Bump CACHE (v1 -> v2) to push a shell update to
 // already-installed clients.
 // ============================================================
-const CACHE = 'catchpoint-v6';
+const CACHE = 'catchpoint-v7';
 
 // App shell — precached on install so an offline/airplane-mode launch opens the
 // app instead of the browser error page. Data still requires the network.
