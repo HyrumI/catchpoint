@@ -426,8 +426,9 @@ hr{ border:none; border-top:1px solid var(--line); margin:16px 0; }
 /* CP-20: per-species catch-count chips under the photo reel */
 .species-stats{ display:flex; flex-wrap:wrap; gap:6px; margin:12px 0 0; }
 
-/* CP-34: species artwork (silhouettes). `.fish-art` fills its box and takes
-   the container's `color` as its fill, so a tile can colour or grey it out. */
+/* CP-34: species artwork. `.fish-art` fills its box; a locked/uncaught tile
+   greys it out with a CSS filter (see .fish-tile.locked below) rather than
+   recolouring, since the art is a raster image, not a currentColor SVG. */
 .fish-art{ width:100%; height:100%; display:block; object-fit:contain; }
 .fish-thumb{
   width:56px; height:40px; flex:none; padding:3px; overflow:hidden;
@@ -437,6 +438,23 @@ hr{ border:none; border-top:1px solid var(--line); margin:16px 0; }
 }
 .species-art-pick{ display:flex; flex-direction:column; gap:6px; align-items:center; }
 .species-art-pick .fish-thumb{ width:76px; height:54px; }
+
+/* CP-34: name-driven suggested-fish autocomplete for the Add-a-species form. */
+.autocomplete{ position:relative; }
+.autocomplete-list{
+  position:absolute; left:0; right:0; top:calc(100% + 4px); z-index:20;
+  max-height:220px; overflow-y:auto; display:none;
+  border:1px solid var(--line); border-radius:var(--radius-sm);
+  background:#151517; box-shadow:var(--shadow-sm);
+}
+.autocomplete-item{
+  display:block; width:100%; text-align:left; padding:8px 12px;
+  border:none; border-radius:0; background:none; color:var(--text);
+  font:inherit; cursor:pointer;
+}
+.autocomplete-item:hover, .autocomplete-item.active{
+  background:rgba(230,184,77,.12); color:var(--brand);
+}
 
 /* CP-34: the species collection grid ("Fish Dex"). */
 .species-collection{

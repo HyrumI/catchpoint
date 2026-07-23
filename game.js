@@ -1555,7 +1555,6 @@ async function addSpecies(gid){
     }catch(e){ msg = 'Added '+name+', but the image upload failed: '+e.message; isErr = true; }
   }
   resetSpeciesArtPicker();
-  document.getElementById('newSpeciesName').value='';
   document.getElementById('newSpeciesPoints').value='0';
   showBanner(msg, isErr);
   return true;
@@ -1572,27 +1571,67 @@ function updateNewSpeciesArt(){
   host.innerHTML = speciesArtHTML({ catalog_key: key });
 }
 
+function hideSpeciesSuggestions(){
+  const box = document.getElementById('newSpeciesSuggest'); if(!box) return;
+  box.innerHTML=''; box.style.display='none';
+}
+
 function resetSpeciesArtPicker(){
   const cat = document.getElementById('newSpeciesCatalog'); if(cat) cat.value='';
   const img = document.getElementById('newSpeciesImage');    if(img) img.value='';
+  const nameInput = document.getElementById('newSpeciesName'); if(nameInput) nameInput.value='';
+  hideSpeciesSuggestions();
   updateNewSpeciesArt();
 }
 
-// CP-34: suggested-fish dropdown for the "Add a species" form, matching the
-// per-row catalog picker in the species editor below.
+// CP-34: single name field for the "Add a species" form. Suggested fish
+// filter in as you type (substring match on name); typing a suggested fish's
+// exact name — or clicking it in the list — auto-applies its art. Anything
+// else (a custom name, or no match) uses the generic gold silhouette unless
+// an image is uploaded, which always wins.
 function initSpeciesArtPicker(){
   const cat = document.getElementById('newSpeciesCatalog'); if(!cat) return;
   const img = document.getElementById('newSpeciesImage');
   const nameInput = document.getElementById('newSpeciesName');
-  cat.innerHTML = catalogOptionsHTML('', 'Suggested fish (optional)');
-  cat.addEventListener('change', ()=>{
-    if(cat.value){
-      if(img) img.value='';                        // a suggested pick drops any upload
-      const entry = catalogByKey(cat.value);
-      if(entry && nameInput && !nameInput.value.trim()) nameInput.value = entry.name;
+  const suggestBox = document.getElementById('newSpeciesSuggest');
+  if(!nameInput || !suggestBox) return;
+
+  const applyExactMatch = ()=>{
+    const entry = exactCatalogMatch(nameInput.value);
+    const key = entry ? entry.key : '';
+    if(key !== cat.value){
+      cat.value = key;
+      if(key && img) img.value='';   // the suggested match drops any upload
     }
     updateNewSpeciesArt();
+  };
+
+  const renderSuggestions = ()=>{
+    const matches = matchCatalogByName(nameInput.value);
+    if(!matches.length){ hideSpeciesSuggestions(); return; }
+    suggestBox.innerHTML = matches.map(f=>
+      `<button type="button" class="autocomplete-item" data-key="${f.key}">${esc(f.name)}</button>`
+    ).join('');
+    suggestBox.style.display='block';
+  };
+
+  nameInput.addEventListener('input', ()=>{ renderSuggestions(); applyExactMatch(); });
+  nameInput.addEventListener('focus', renderSuggestions);
+  nameInput.addEventListener('blur', ()=> setTimeout(hideSpeciesSuggestions, 150));
+
+  suggestBox.addEventListener('mousedown', (e)=>{
+    const btn = e.target.closest('.autocomplete-item'); if(!btn) return;
+    e.preventDefault();   // keep focus on the input so blur above can't race this click
+    const entry = catalogByKey(btn.getAttribute('data-key'));
+    if(entry){
+      nameInput.value = entry.name;
+      cat.value = entry.key;
+      if(img) img.value='';
+    }
+    hideSpeciesSuggestions();
+    updateNewSpeciesArt();
   });
+
   if(img) img.addEventListener('change', ()=>{
     if(img.files && img.files[0]) cat.value='';   // upload drops the suggested pick
     updateNewSpeciesArt();
