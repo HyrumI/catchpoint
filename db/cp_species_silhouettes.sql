@@ -38,7 +38,11 @@ insert into storage.buckets (id, name, public)
 
 -- 4) Write policies -----------------------------------------------------
 -- Only the OWNER of the game may write objects under `<game_id>/...`.
--- storage.foldername(name)[1] is the "<game_id>" folder segment.
+-- storage.foldername(objects.name)[1] is the "<game_id>" folder segment.
+-- NOTE: must be `objects.name`, not bare `name` — `games` also has a `name`
+-- column (the game's title), so an unqualified `name` inside the EXISTS
+-- resolves to games.name instead of the storage path, and the folder split
+-- of a title string is never a game id, so the check always fails.
 -- (Reads need no policy on a public bucket.)
 drop policy if exists "owner species-image insert" on storage.objects;
 create policy "owner species-image insert" on storage.objects
@@ -46,7 +50,7 @@ create policy "owner species-image insert" on storage.objects
     bucket_id = 'species-images'
     and exists (
       select 1 from public.games g
-      where g.id::text = (storage.foldername(name))[1]
+      where g.id::text = (storage.foldername(objects.name))[1]
         and g.owner_id = auth.uid()
     )
   );
@@ -57,7 +61,7 @@ create policy "owner species-image update" on storage.objects
     bucket_id = 'species-images'
     and exists (
       select 1 from public.games g
-      where g.id::text = (storage.foldername(name))[1]
+      where g.id::text = (storage.foldername(objects.name))[1]
         and g.owner_id = auth.uid()
     )
   );
@@ -68,7 +72,7 @@ create policy "owner species-image delete" on storage.objects
     bucket_id = 'species-images'
     and exists (
       select 1 from public.games g
-      where g.id::text = (storage.foldername(name))[1]
+      where g.id::text = (storage.foldername(objects.name))[1]
         and g.owner_id = auth.uid()
     )
   );
