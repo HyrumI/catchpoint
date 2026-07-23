@@ -18,9 +18,23 @@
 //   2. Add an entry:  { key:'<key>', name:'<Display Name>', img:'assets/fish/<key>.png' }
 // `key` is stored in species.catalog_key, so keep keys unique and stable.
 const FISH_CATALOG = [
-  // Example — replace with your own fish + images. This image isn't shipped,
-  // so it shows the generic silhouette until you add the file at that path.
-  { key:'largemouth-bass', name:'Largemouth Bass', img:'assets/fish/largemouth-bass.png' },
+  { key:'arctic-grayling', name:'Arctic Grayling', img:'assets/fish/arctic-grayling.png' },
+  { key:'black-bullhead-catfish', name:'Black Bullhead Catfish', img:'assets/fish/black-bullhead-catfish.png' },
+  { key:'black-crappie', name:'Black Crappie', img:'assets/fish/black-crappie.png' },
+  { key:'blue-gill', name:'Blue Gill', img:'assets/fish/blue-gill.png' },
+  { key:'breeding-kokanee-salmon', name:'Breeding Kokanee Salmon', img:'assets/fish/breeding-kokanee-salmon.png' },
+  { key:'brook-trout', name:'Brook Trout', img:'assets/fish/brook-trout.png' },
+  { key:'brown-trout', name:'Brown Trout', img:'assets/fish/brown-trout.png' },
+  { key:'channel-catfish', name:'Channel Catfish', img:'assets/fish/channel-catfish.png' },
+  { key:'common-carp', name:'Common Carp', img:'assets/fish/common-carp.png' },
+  { key:'green-sunfish', name:'Green Sunfish', img:'assets/fish/green-sunfish.png' },
+  { key:'kokanee-salmon', name:'Kokanee Salmon', img:'assets/fish/kokanee-salmon.png' },
+  { key:'northern-pike', name:'Northern Pike', img:'assets/fish/northern-pike.png' },
+  { key:'rainbow-trout', name:'Rainbow Trout', img:'assets/fish/rainbow-trout.png' },
+  { key:'tiger-muskie', name:'Tiger Muskie', img:'assets/fish/tiger-muskie.png' },
+  { key:'walleye', name:'Walleye', img:'assets/fish/walleye.png' },
+  { key:'white-crappie', name:'White Crappie', img:'assets/fish/white-crappie.png' },
+  { key:'yellow-perch', name:'Yellow Perch', img:'assets/fish/yellow-perch.png' },
 ];
 
 // ---- Generic fallback silhouette --------------------------------------
