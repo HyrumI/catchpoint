@@ -61,6 +61,20 @@ const FISH_CATALOG = [
   { key:'yellowstone-cutthroat', name:'Yellowstone Cutthroat', img:'assets/fish/yellowstone-cutthroat.png' },
 ];
 
+// ---- Suggested-fish descriptions --------------------------------------
+// Default blurbs for the catalog fish, shown in the species detail popup's
+// "Info" section (keyed by catalog `key`). Fill these in over time — leave a
+// fish out and its popup just shows "No description yet". A game owner can
+// override any of these per-game via the popup's Edit button (stored on
+// species.description, which wins when set).
+const FISH_DESCRIPTIONS = {
+  // 'largemouth-bass': 'Largemouth bass are ...',
+  // 'rainbow-trout':  'Rainbow trout ...',
+};
+
+// The default catalog blurb for a key, or '' if none is written yet.
+function catalogDesc(key){ return (key && FISH_DESCRIPTIONS[key]) || ''; }
+
 // ---- Generic fallback silhouette --------------------------------------
 // The single default art for a species with no suggested fish and no upload,
 // and whenever a referenced image fails to load. A gold silhouette (tinted to

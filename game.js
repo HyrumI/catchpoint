@@ -376,7 +376,7 @@ async function renderSpeciesCollection(hostId, gid, catches, userId){
   host.innerHTML =
     `<div class="species-collection">` +
     rows.map(({s,n})=>
-      `<div class="fish-tile${n>0 ? '' : ' locked'}">` +
+      `<div class="fish-tile${n>0 ? '' : ' locked'}" data-species-id="${s.id}" role="button" tabindex="0" title="View ${esc(s.name)}">` +
         `<div class="fish-cell">${speciesArtHTML(s)}</div>` +
         `<div class="fish-points">${s.points} pts</div>` +
         `<div class="fish-name">${esc(s.name)}</div>` +
@@ -385,11 +385,156 @@ async function renderSpeciesCollection(hostId, gid, catches, userId){
     ).join('') +
     `</div>`;
 
+  // Click / keyboard: open the species detail popup (works for caught and
+  // uncaught fish — uncaught just shows no stats yet).
+  const openFromEvent = (e)=>{
+    const tile = e.target.closest('.fish-tile'); if(!tile) return;
+    const sid = tile.getAttribute('data-species-id'); if(sid) openSpeciesModal(gid, sid);
+  };
+  host.onclick = openFromEvent;
+  host.onkeydown = (e)=>{ if(e.key==='Enter' || e.key===' '){ e.preventDefault(); openFromEvent(e); } };
+
   if(panel && summary){
     const setLabel = ()=>{ summary.textContent = `${panel.open ? 'Hide' : 'Show'} collection (${caught}/${species.length})`; };
     setLabel();
     panel.ontoggle = setLabel;   // property assignment: safe to re-run each render
   }
+}
+
+// ============================================================
+// Species detail popup ("Fish Dex" entry) — CP-34
+// Bigger artwork, game-scoped catch stats, and an expandable Info section
+// with the fish's description (owner-editable inline). Opened from any
+// species tile in a collection grid.
+// ============================================================
+function ensureSpeciesModal(){
+  let ov = document.getElementById('speciesModal');
+  if(ov) return ov;
+  ov = document.createElement('div');
+  ov.id = 'speciesModal'; ov.className = 'modal-overlay';
+  ov.innerHTML =
+    `<div class="modal-card" role="dialog" aria-modal="true" aria-label="Species detail">
+       <button type="button" class="modal-close" aria-label="Close">✕</button>
+       <div id="speciesModalBody"></div>
+     </div>`;
+  document.body.appendChild(ov);
+  ov.querySelector('.modal-close').addEventListener('click', closeSpeciesModal);
+  ov.addEventListener('click', (e)=>{ if(e.target===ov) closeSpeciesModal(); });
+  document.addEventListener('keydown', (e)=>{ if(e.key==='Escape' && ov.style.display==='flex') closeSpeciesModal(); });
+  return ov;
+}
+
+function closeSpeciesModal(){
+  const ov = document.getElementById('speciesModal');
+  if(ov) ov.style.display='none';
+  document.body.classList.remove('modal-open');
+}
+
+// Self-sufficient (loads profile + game), so any tile only needs gid + id.
+async function openSpeciesModal(gid, speciesId){
+  const profile = await requireProfile(); if(!profile) return;
+  const game = await loadGame(gid);
+  if(!game){ showBanner('Game not found.', true); return; }
+  const ov = ensureSpeciesModal();
+  document.getElementById('speciesModalBody').innerHTML = '<div class="muted">Loading…</div>';
+  ov.style.display = 'flex';
+  document.body.classList.add('modal-open');
+  await renderSpeciesDetail(gid, game, speciesId, profile.id);
+}
+
+// Dec/Jan/Feb = Winter, Mar-May = Spring, Jun-Aug = Summer, Sep-Nov = Fall.
+function seasonOf(d){ const m=d.getMonth(); return (m<=1 || m===11) ? 'Winter' : m<=4 ? 'Spring' : m<=7 ? 'Summer' : 'Fall'; }
+function timeOfDayOf(d){ const h=d.getHours(); return (h>=5 && h<12) ? 'Morning' : (h>=12 && h<17) ? 'Afternoon' : (h>=17 && h<21) ? 'Evening' : 'Night'; }
+// Most-frequent key in a Map<key, count> -> { key, n } (or null if empty).
+function topOfMap(map){ let best=null, bn=0; for(const [k,n] of map){ if(n>bn){ best=k; bn=n; } } return best!=null ? { key:best, n:bn } : null; }
+
+async function renderSpeciesDetail(gid, game, speciesId, myId){
+  const host = document.getElementById('speciesModalBody'); if(!host) return;
+  const [{ data: sp, error }, { data: cs }, { data: mem }] = await Promise.all([
+    sb.from('species').select('id, name, points, status, catalog_key, image_path, description').eq('id', speciesId).single(),
+    sb.from('catches').select('user_id, location, bait, caught_at, time_manual, status').eq('species_id', speciesId).eq('status','approved'),
+    sb.from('game_members').select('user_id, display_name').eq('game_id', gid)
+  ]);
+  if(error || !sp){ host.innerHTML = '<div class="muted">Species not found.</div>'; return; }
+  const isOwner = game.owner_id === myId;
+  const catches = cs || [];
+
+  // Angler display names (game display_name overrides the profile).
+  const nameByUser = {};
+  (mem||[]).forEach(m=>{ if(m.display_name) nameByUser[m.user_id] = m.display_name; });
+  const profs = await fetchProfiles([...new Set(catches.map(c=>c.user_id))]);
+  const anglerName = (uid)=> nameByUser[uid] || profs[uid]?.display_name || profs[uid]?.username || 'Someone';
+
+  // Tally the game-scoped stats over approved catches of this species.
+  const byUser=new Map(), byLoc=new Map(), bySeason=new Map(), byTime=new Map(), byBait=new Map();
+  for(const c of catches){
+    byUser.set(c.user_id, (byUser.get(c.user_id)||0)+1);
+    const loc = (c.location||'').trim(); if(loc) byLoc.set(loc, (byLoc.get(loc)||0)+1);
+    const bait = (c.bait||'').trim();    if(bait) byBait.set(bait, (byBait.get(bait)||0)+1);
+    if(c.caught_at){
+      const d = new Date(c.caught_at);
+      bySeason.set(seasonOf(d), (bySeason.get(seasonOf(d))||0)+1);
+      if(!c.time_manual){ const t = timeOfDayOf(d); byTime.set(t, (byTime.get(t)||0)+1); }  // only real timestamps
+    }
+  }
+  const total = catches.length;
+  const topUser=topOfMap(byUser), topLoc=topOfMap(byLoc), topSeason=topOfMap(bySeason), topTime=topOfMap(byTime), topBait=topOfMap(byBait);
+
+  const dash = '<span class="muted">—</span>';
+  const statRow = (icon,label,val)=>
+    `<div class="species-stat"><span class="species-stat-ico">${icon}</span>` +
+    `<span class="species-stat-label">${label}</span><span class="species-stat-val">${val}</span></div>`;
+  const withCount = (t, text)=> `${text} <span class="muted">(${t.n})</span>`;
+  const statsHTML = total===0
+    ? '<div class="muted small" style="margin:12px 0;">No catches of this fish in this game yet.</div>'
+    : `<div class="species-stats-grid">` +
+        statRow('🏆','Top angler',    topUser  ? withCount(topUser, esc(anglerName(topUser.key))) : dash) +
+        statRow('📍','Caught most at', topLoc  ? withCount(topLoc, esc(topLoc.key))               : dash) +
+        statRow('🗓️','Best season', topSeason ? withCount(topSeason, topSeason.key)         : dash) +
+        statRow('🕐','Best time',     topTime  ? withCount(topTime, topTime.key)                  : dash) +
+        statRow('🎣','Top bait/lure', topBait  ? withCount(topBait, esc(topBait.key))             : dash) +
+      `</div>`;
+
+  const savedDesc = (sp.description || '').trim();
+  const desc = savedDesc || catalogDesc(sp.catalog_key);
+  const descHTML = desc
+    ? `<p class="species-desc">${esc(desc)}</p>`
+    : `<p class="muted small" style="margin:8px 0 0;">No description yet.${isOwner ? ' Add one below.' : ''}</p>`;
+
+  host.innerHTML =
+    `<div class="species-modal-head">
+       <div class="species-modal-img">${speciesArtHTML(sp)}</div>
+       <div class="species-modal-meta">
+         <h2 class="species-modal-name">${esc(sp.name)}</h2>
+         <div class="bounty-chip">${sp.points} pts</div>
+         <div class="muted small" style="margin-top:6px;">${total} catch${total===1?'':'es'} in this game</div>
+       </div>
+     </div>
+     ${statsHTML}
+     <details class="species-info" open>
+       <summary class="species-summary">Info</summary>
+       <div id="speciesDescWrap">${descHTML}</div>
+       ${isOwner ? `<div id="speciesDescEditRow" style="margin-top:10px;"><button type="button" class="btn btn-ghost small" id="speciesDescEdit">${desc ? 'Edit description' : 'Add description'}</button></div>` : ''}
+     </details>`;
+
+  if(!isOwner) return;
+  document.getElementById('speciesDescEdit')?.addEventListener('click', ()=>{
+    const wrap = document.getElementById('speciesDescWrap');
+    const editRow = document.getElementById('speciesDescEditRow');
+    wrap.innerHTML = `<textarea id="speciesDescInput" rows="5" style="width:100%;" placeholder="Describe this fish…">${esc(savedDesc)}</textarea>`;
+    editRow.innerHTML =
+      `<button type="button" class="btn small" id="speciesDescSave">Save</button> ` +
+      `<button type="button" class="btn btn-ghost small" id="speciesDescCancel">Cancel</button>`;
+    document.getElementById('speciesDescCancel').addEventListener('click', ()=> renderSpeciesDetail(gid, game, speciesId, myId));
+    document.getElementById('speciesDescSave').addEventListener('click', async ()=>{
+      const btn = document.getElementById('speciesDescSave'); btn.disabled = true;
+      const val = document.getElementById('speciesDescInput').value.trim();
+      const { error: upErr } = await sb.from('species').update({ description: val || null }).eq('id', speciesId);
+      if(upErr){ btn.disabled = false; showBanner('Could not save description: '+upErr.message, true); return; }
+      showBanner('Description saved.');
+      await renderSpeciesDetail(gid, game, speciesId, myId);
+    });
+  });
 }
 
 // CP-16.5: catches-per-hour per player, counting only trips whose duration is
