@@ -445,8 +445,16 @@ async function openSpeciesModal(gid, speciesId){
 // Dec/Jan/Feb = Winter, Mar-May = Spring, Jun-Aug = Summer, Sep-Nov = Fall.
 function seasonOf(d){ const m=d.getMonth(); return (m<=1 || m===11) ? 'Winter' : m<=4 ? 'Spring' : m<=7 ? 'Summer' : 'Fall'; }
 function timeOfDayOf(d){ const h=d.getHours(); return (h>=5 && h<12) ? 'Morning' : (h>=12 && h<17) ? 'Afternoon' : (h>=17 && h<21) ? 'Evening' : 'Night'; }
-// Most-frequent key in a Map<key, count> -> { key, n } (or null if empty).
-function topOfMap(map){ let best=null, bn=0; for(const [k,n] of map){ if(n>bn){ best=k; bn=n; } } return best!=null ? { key:best, n:bn } : null; }
+// All keys tied for the highest count in a Map<key, count> -> { keys:[...], n }
+// (or null if empty). Every tied key is returned so the popup can show them all.
+function topOfMap(map){
+  let bn = 0;
+  for(const n of map.values()){ if(n > bn) bn = n; }
+  if(bn === 0) return null;
+  const keys = [];
+  for(const [k,n] of map){ if(n === bn) keys.push(k); }
+  return { keys, n:bn };
+}
 
 async function renderSpeciesDetail(gid, game, speciesId, myId){
   const host = document.getElementById('speciesModalBody'); if(!host) return;
@@ -484,15 +492,22 @@ async function renderSpeciesDetail(gid, game, speciesId, myId){
   const statRow = (icon,label,val)=>
     `<div class="species-stat"><span class="species-stat-ico">${icon}</span>` +
     `<span class="species-stat-label">${label}</span><span class="species-stat-val">${val}</span></div>`;
-  const withCount = (t, text)=> `${text} <span class="muted">(${t.n})</span>`;
+  // Show every tied winner: "A, B (2 each)" on a tie, "A (2)" for a single one.
+  // `label` maps a raw key to its (HTML-safe) display text.
+  const fmtTop = (top, label)=>{
+    if(!top) return dash;
+    const names = top.keys.map(label).sort((a,b)=> a.localeCompare(b));
+    const suffix = names.length > 1 ? `${top.n} each` : `${top.n}`;
+    return `${names.join(', ')} <span class="muted">(${suffix})</span>`;
+  };
   const statsHTML = total===0
     ? '<div class="muted small" style="margin:12px 0;">No catches of this fish in this game yet.</div>'
     : `<div class="species-stats-grid">` +
-        statRow('🏆','Top angler',    topUser  ? withCount(topUser, esc(anglerName(topUser.key))) : dash) +
-        statRow('📍','Caught most at', topLoc  ? withCount(topLoc, esc(topLoc.key))               : dash) +
-        statRow('🗓️','Best season', topSeason ? withCount(topSeason, topSeason.key)         : dash) +
-        statRow('🕐','Best time',     topTime  ? withCount(topTime, topTime.key)                  : dash) +
-        statRow('🎣','Top bait/lure', topBait  ? withCount(topBait, esc(topBait.key))             : dash) +
+        statRow('🏆','Top angler',    fmtTop(topUser,   uid => esc(anglerName(uid)))) +
+        statRow('📍','Caught most at', fmtTop(topLoc,   esc)) +
+        statRow('🗓️','Best season', fmtTop(topSeason, k => k)) +
+        statRow('🕐','Best time',     fmtTop(topTime,  k => k)) +
+        statRow('🎣','Top bait/lure', fmtTop(topBait,  esc)) +
       `</div>`;
 
   const savedDesc = (sp.description || '').trim();
