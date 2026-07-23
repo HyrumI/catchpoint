@@ -420,9 +420,14 @@ async function renderSpeciesCollection(hostId, gid, catches, userId, canAdd){
 // ============================================================
 // Species detail popup ("Fish Dex" entry) — CP-34
 // Bigger artwork, game-scoped catch stats, and an expandable Info section
-// with the fish's description (owner-editable inline). Opened from any
-// species tile in a collection grid.
+// with the fish's description. The owner can edit name / points / big-fish
+// threshold / art / description inline (auto-saved) and remove the species.
+// Opened from any species tile in a collection grid.
 // ============================================================
+// Set when an owner edit changes something the grid shows, so closing the
+// popup refreshes the grid behind it.
+let _speciesModalDirty = false;
+
 function ensureSpeciesModal(){
   let ov = document.getElementById('speciesModal');
   if(ov) return ov;
@@ -444,6 +449,7 @@ function closeSpeciesModal(){
   const ov = document.getElementById('speciesModal');
   if(ov) ov.style.display='none';
   document.body.classList.remove('modal-open');
+  if(_speciesModalDirty){ _speciesModalDirty = false; if(typeof _speciesCollectionRefresh === 'function') _speciesCollectionRefresh(); }
 }
 
 // Self-sufficient (loads profile + game), so any tile only needs gid + id.
@@ -452,6 +458,7 @@ async function openSpeciesModal(gid, speciesId){
   const game = await loadGame(gid);
   if(!game){ showBanner('Game not found.', true); return; }
   const ov = ensureSpeciesModal();
+  _speciesModalDirty = false;
   document.getElementById('speciesModalBody').innerHTML = '<div class="muted">Loading…</div>';
   ov.style.display = 'flex';
   document.body.classList.add('modal-open');
@@ -475,7 +482,7 @@ function topOfMap(map){
 async function renderSpeciesDetail(gid, game, speciesId, myId){
   const host = document.getElementById('speciesModalBody'); if(!host) return;
   const [{ data: sp, error }, { data: cs }, { data: mem }] = await Promise.all([
-    sb.from('species').select('id, name, points, status, catalog_key, image_path, description').eq('id', speciesId).single(),
+    sb.from('species').select('id, name, points, status, big_fish_threshold, catalog_key, image_path, description').eq('id', speciesId).single(),
     sb.from('catches').select('user_id, location, bait, caught_at, time_manual, status').eq('species_id', speciesId).eq('status','approved'),
     sb.from('game_members').select('user_id, display_name').eq('game_id', gid)
   ]);
@@ -532,12 +539,34 @@ async function renderSpeciesDetail(gid, game, speciesId, myId){
     ? `<p class="species-desc">${esc(desc)}</p>`
     : `<p class="muted small" style="margin:8px 0 0;">No description yet.${isOwner ? ' Add one below.' : ''}</p>`;
 
+  // Owner sees editable name/points/big-fish; everyone else sees them static.
+  const metaHTML = isOwner
+    ? `<input class="species-name-input" data-sp-name value="${esc(sp.name)}" aria-label="Species name"/>
+       <div class="row" style="gap:10px; align-items:center; flex-wrap:wrap; margin-top:8px;">
+         <label class="muted small" style="flex-direction:row; gap:4px; align-items:center;">pts
+           <input type="number" step="1" data-sp-points value="${sp.points}" style="width:76px;"/></label>
+         <label class="muted small" style="flex-direction:row; gap:4px; align-items:center;">big fish ≥
+           <input type="number" step="0.1" data-sp-bigfish value="${sp.big_fish_threshold ?? ''}" placeholder="default" style="width:84px;"/></label>
+       </div>`
+    : `<h2 class="species-modal-name">${esc(sp.name)}</h2>
+       <div class="bounty-chip">${sp.points} pts</div>`;
+
+  // Owner art controls (catalog pick or custom upload) sit under the image.
+  const artEditHTML = isOwner
+    ? `<div class="species-art-edit">
+         <select data-sp-catalog class="small">${catalogOptionsHTML(sp.catalog_key, 'Custom / no catalog')}</select>
+         <label class="btn btn-ghost small" style="margin:0;">Upload<input type="file" accept="image/*" hidden data-sp-artfile/></label>
+       </div>`
+    : '';
+
   host.innerHTML =
     `<div class="species-modal-head">
-       <div class="species-modal-img">${speciesArtHTML(sp)}</div>
+       <div>
+         <div class="species-modal-img">${speciesArtHTML(sp)}</div>
+         ${artEditHTML}
+       </div>
        <div class="species-modal-meta">
-         <h2 class="species-modal-name">${esc(sp.name)}</h2>
-         <div class="bounty-chip">${sp.points} pts</div>
+         ${metaHTML}
          <div class="muted small" style="margin-top:6px;">${total} catch${total===1?'':'es'} in this game</div>
        </div>
      </div>
@@ -546,9 +575,78 @@ async function renderSpeciesDetail(gid, game, speciesId, myId){
        <summary class="species-summary">Info</summary>
        <div id="speciesDescWrap">${descHTML}</div>
        ${isOwner ? `<div id="speciesDescEditRow" style="margin-top:10px;"><button type="button" class="btn btn-ghost small" id="speciesDescEdit">${desc ? 'Edit description' : 'Add description'}</button></div>` : ''}
-     </details>`;
+     </details>
+     ${isOwner ? `<div class="species-owner-danger"><button type="button" class="btn btn-danger small" data-sp-remove>Remove species</button></div>` : ''}`;
 
   if(!isOwner) return;
+
+  // ---- Owner inline auto-save: each field saves on change ----
+  const markDirty = ()=>{ _speciesModalDirty = true; };
+
+  host.querySelector('[data-sp-name]')?.addEventListener('change', async (e)=>{
+    const val = e.target.value.trim();
+    if(!val || val === sp.name){ e.target.value = sp.name; return; }
+    const { error: upErr } = await sb.from('species').update({ name: val }).eq('id', speciesId);
+    if(upErr){
+      e.target.value = sp.name;
+      showBanner(upErr.code==='23505' ? `A species named "${val}" already exists in this game.` : 'Could not rename: '+upErr.message, true);
+      return;
+    }
+    sp.name = val; markDirty(); showBanner('Name saved.');
+  });
+
+  host.querySelector('[data-sp-points]')?.addEventListener('change', async (e)=>{
+    const v = parseInt(e.target.value, 10);
+    if(!Number.isFinite(v)){ e.target.value = sp.points; return; }
+    if(v === sp.points) return;
+    const { error: upErr } = await sb.from('species').update({ points: v }).eq('id', speciesId);
+    if(upErr){ e.target.value = sp.points; showBanner('Could not save points: '+upErr.message, true); return; }
+    sp.points = v; markDirty(); showBanner('Points saved.');
+  });
+
+  host.querySelector('[data-sp-bigfish]')?.addEventListener('change', async (e)=>{
+    const raw = e.target.value.trim();
+    const v = raw === '' ? null : (Number.isFinite(parseFloat(raw)) ? parseFloat(raw) : null);
+    const cur = sp.big_fish_threshold == null ? null : Number(sp.big_fish_threshold);
+    if(v === cur) return;
+    const { error: upErr } = await sb.from('species').update({ big_fish_threshold: v }).eq('id', speciesId);
+    if(upErr){ e.target.value = sp.big_fish_threshold ?? ''; showBanner('Could not save threshold: '+upErr.message, true); return; }
+    sp.big_fish_threshold = v; markDirty(); showBanner('Big-fish threshold saved.');
+  });
+
+  host.querySelector('[data-sp-catalog]')?.addEventListener('change', async (e)=>{
+    const key = e.target.value || null;
+    const patch = key ? { catalog_key:key, image_path:null } : { catalog_key:null };
+    const { error: upErr } = await sb.from('species').update(patch).eq('id', speciesId);
+    if(upErr){ showBanner('Could not update art: '+upErr.message, true); return; }
+    Object.assign(sp, patch); markDirty();
+    await renderSpeciesDetail(gid, game, speciesId, myId);   // reflect the new art
+  });
+
+  host.querySelector('[data-sp-artfile]')?.addEventListener('change', async (e)=>{
+    const file = e.target.files && e.target.files[0]; if(!file) return;
+    try{
+      const path = await uploadSpeciesImage(gid, speciesId, file);
+      const { error: upErr } = await sb.from('species').update({ image_path:path, catalog_key:null }).eq('id', speciesId);
+      if(upErr){ showBanner('Could not save image: '+upErr.message, true); return; }
+      sp.image_path = path; sp.catalog_key = null; markDirty(); showBanner('Image updated.');
+      await renderSpeciesDetail(gid, game, speciesId, myId);
+    }catch(err){ showBanner('Image upload failed: '+err.message, true); }
+  });
+
+  host.querySelector('[data-sp-remove]')?.addEventListener('click', async ()=>{
+    const { count } = await sb.from('catches').select('id', { count:'exact', head:true }).eq('species_id', speciesId);
+    const msg = count
+      ? `Remove ${sp.name}? Its ${count} catch${count===1?'':'es'} will move to the Reassign pool (unscored until reassigned).`
+      : `Remove ${sp.name}? It has no catches and will be deleted.`;
+    if(!confirm(msg)) return;
+    const { error: delErr } = await sb.from('species').delete().eq('id', speciesId);
+    if(delErr){ showBanner('Could not remove species: '+delErr.message, true); return; }
+    showBanner('Species removed.');
+    _speciesModalDirty = true;   // closeSpeciesModal refreshes the grid
+    closeSpeciesModal();
+  });
+
   document.getElementById('speciesDescEdit')?.addEventListener('click', ()=>{
     const wrap = document.getElementById('speciesDescWrap');
     const editRow = document.getElementById('speciesDescEditRow');
