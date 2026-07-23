@@ -29,6 +29,7 @@ const FISH_CATALOG = [
   { key:'common-carp', name:'Common Carp', img:'assets/fish/common-carp.png' },
   { key:'green-sunfish', name:'Green Sunfish', img:'assets/fish/green-sunfish.png' },
   { key:'kokanee-salmon', name:'Kokanee Salmon', img:'assets/fish/kokanee-salmon.png' },
+  { key:'largemouth-bass', name:'Largemouth Bass', img:'assets/fish/largemouth-bass.png' },
   { key:'northern-pike', name:'Northern Pike', img:'assets/fish/northern-pike.png' },
   { key:'rainbow-trout', name:'Rainbow Trout', img:'assets/fish/rainbow-trout.png' },
   { key:'tiger-muskie', name:'Tiger Muskie', img:'assets/fish/tiger-muskie.png' },
