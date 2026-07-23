@@ -465,9 +465,17 @@ async function openSpeciesModal(gid, speciesId){
   await renderSpeciesDetail(gid, game, speciesId, profile.id);
 }
 
-// Dec/Jan/Feb = Winter, Mar-May = Spring, Jun-Aug = Summer, Sep-Nov = Fall.
-function seasonOf(d){ const m=d.getMonth(); return (m<=1 || m===11) ? 'Winter' : m<=4 ? 'Spring' : m<=7 ? 'Summer' : 'Fall'; }
-function timeOfDayOf(d){ const h=d.getHours(); return (h>=5 && h<12) ? 'Morning' : (h>=12 && h<17) ? 'Afternoon' : (h>=17 && h<21) ? 'Evening' : 'Night'; }
+const MONTH_NAMES = ['January','February','March','April','May','June','July','August','September','October','November','December'];
+function monthName(d){ return MONTH_NAMES[d.getMonth()]; }
+// Round the catch time to the nearest hour, e.g. "7:00 PM" (7:20 -> 7:00, 7:40 -> 8:00).
+function roundedHourLabel(d){
+  const dd = new Date(d);
+  if(dd.getMinutes() >= 30) dd.setHours(dd.getHours() + 1);
+  const h = dd.getHours();
+  const ampm = h < 12 ? 'AM' : 'PM';
+  const h12 = (h % 12) || 12;
+  return `${h12}:00 ${ampm}`;
+}
 // All keys tied for the highest count in a Map<key, count> -> { keys:[...], n }
 // (or null if empty). Every tied key is returned so the popup can show them all.
 function topOfMap(map){
@@ -497,19 +505,19 @@ async function renderSpeciesDetail(gid, game, speciesId, myId){
   const anglerName = (uid)=> nameByUser[uid] || profs[uid]?.display_name || profs[uid]?.username || 'Someone';
 
   // Tally the game-scoped stats over approved catches of this species.
-  const byUser=new Map(), byLoc=new Map(), bySeason=new Map(), byTime=new Map(), byBait=new Map();
+  const byUser=new Map(), byLoc=new Map(), byMonth=new Map(), byHour=new Map(), byBait=new Map();
   for(const c of catches){
     byUser.set(c.user_id, (byUser.get(c.user_id)||0)+1);
     const loc = (c.location||'').trim(); if(loc) byLoc.set(loc, (byLoc.get(loc)||0)+1);
     const bait = (c.bait||'').trim();    if(bait) byBait.set(bait, (byBait.get(bait)||0)+1);
     if(c.caught_at){
       const d = new Date(c.caught_at);
-      bySeason.set(seasonOf(d), (bySeason.get(seasonOf(d))||0)+1);
-      if(!c.time_manual){ const t = timeOfDayOf(d); byTime.set(t, (byTime.get(t)||0)+1); }  // only real timestamps
+      byMonth.set(monthName(d), (byMonth.get(monthName(d))||0)+1);
+      if(!c.time_manual){ const h = roundedHourLabel(d); byHour.set(h, (byHour.get(h)||0)+1); }  // only real timestamps
     }
   }
   const total = catches.length;
-  const topUser=topOfMap(byUser), topLoc=topOfMap(byLoc), topSeason=topOfMap(bySeason), topTime=topOfMap(byTime), topBait=topOfMap(byBait);
+  const topUser=topOfMap(byUser), topLoc=topOfMap(byLoc), topMonth=topOfMap(byMonth), topHour=topOfMap(byHour), topBait=topOfMap(byBait);
 
   const dash = '<span class="muted">—</span>';
   const statRow = (icon,label,val)=>
@@ -528,8 +536,8 @@ async function renderSpeciesDetail(gid, game, speciesId, myId){
     : `<div class="species-stats-grid">` +
         statRow('🏆','Top angler',    fmtTop(topUser,   uid => esc(anglerName(uid)))) +
         statRow('📍','Caught most at', fmtTop(topLoc,   esc)) +
-        statRow('🗓️','Best season', fmtTop(topSeason, k => k)) +
-        statRow('🕐','Best time',     fmtTop(topTime,  k => k)) +
+        statRow('🗓️','Best month', fmtTop(topMonth, k => k)) +
+        statRow('🕐','Best time',     fmtTop(topHour,  k => k)) +
         statRow('🎣','Top bait/lure', fmtTop(topBait,  esc)) +
       `</div>`;
 
