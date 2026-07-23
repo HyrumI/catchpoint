@@ -330,7 +330,7 @@ async function refreshGameBoards(gid, game, myId, isViewer){
     rateByUser = computeCatchRate(trips||[], scoreCatches||[], game.min_trip_minutes);
   }
   renderLeaderboard(gid, game, playerIds, profilesMap, scores, memberNames, rateByUser);
-  renderSpeciesCollection('gameStats', gid, scoreCatches||[]);
+  renderSpeciesCollection('gameStats', gid, scoreCatches||[], undefined, game.owner_id === myId);
   await Promise.all([
     renderFeed(gid, game, scores, myId, 0, isViewer),
     renderGameCarousel(gid, game, scoreCatches||[], scores)
@@ -344,18 +344,26 @@ async function refreshGameBoards(gid, game, myId, isViewer){
 // caught/locked split — to a single player; omit it for the whole-game view.
 // Rendered inside the same collapsible <details> panel the old count chips
 // used: sibling <summary id="<hostId>Summary"> in <details id="<hostId>Panel">.
-async function renderSpeciesCollection(hostId, gid, catches, userId){
+// Re-render hook for the current collection grid, so the add-species popup can
+// refresh it after inserting a fish. Set on every render.
+let _speciesCollectionRefresh = null;
+
+// `canAdd` shows an owner-only "+" tile that opens the add-species popup
+// (game-wide view only; omit for a single player's collection).
+async function renderSpeciesCollection(hostId, gid, catches, userId, canAdd){
   const host = document.getElementById(hostId); if(!host) return;
   const panel = document.getElementById(hostId + 'Panel');
   const summary = document.getElementById(hostId + 'Summary');
+  _speciesCollectionRefresh = ()=> renderSpeciesCollection(hostId, gid, catches, userId, canAdd);
 
   const { data: species, error } = await sb.from('species')
     .select('id, name, points, catalog_key, image_path')
     .eq('game_id', gid).eq('status', 'active').order('name');
   if(error){ host.innerHTML = ''; if(panel) panel.style.display = 'none'; return; }
-  if(!species || species.length === 0){
-    host.innerHTML = ''; if(panel) panel.style.display = 'none'; return;
-  }
+  const list = species || [];
+  // Nothing to show and can't add: hide the panel. If the owner CAN add, keep
+  // it open with just the "+" tile so a fresh game isn't a dead end.
+  if(list.length === 0 && !canAdd){ host.innerHTML = ''; if(panel) panel.style.display = 'none'; return; }
   if(panel) panel.style.display = '';
 
   // Approved-catch counts per species id, scoped to userId when given.
@@ -369,9 +377,15 @@ async function renderSpeciesCollection(hostId, gid, catches, userId){
   }
 
   // Caught tiles first (highest count first), then locked species by name.
-  const rows = species.map(s => ({ s, n: counts.get(s.id) || 0 }));
+  const rows = list.map(s => ({ s, n: counts.get(s.id) || 0 }));
   rows.sort((a,b)=> (b.n>0) - (a.n>0) || b.n - a.n || a.s.name.localeCompare(b.s.name));
   const caught = rows.filter(r => r.n > 0).length;
+
+  const addTile = canAdd
+    ? `<div class="fish-tile fish-tile-add" data-add-species="1" role="button" tabindex="0" title="Add a species">` +
+        `<div class="fish-add-plus">+</div><div class="fish-name">Add species</div>` +
+      `</div>`
+    : '';
 
   host.innerHTML =
     `<div class="species-collection">` +
@@ -383,19 +397,21 @@ async function renderSpeciesCollection(hostId, gid, catches, userId){
         (n>0 ? `<div class="fish-count">×${n}</div>` : '') +
       `</div>`
     ).join('') +
+    addTile +
     `</div>`;
 
-  // Click / keyboard: open the species detail popup (works for caught and
-  // uncaught fish — uncaught just shows no stats yet).
+  // Click / keyboard: "+" opens the add-species popup; any other tile opens the
+  // detail popup (works for caught and uncaught fish).
   const openFromEvent = (e)=>{
     const tile = e.target.closest('.fish-tile'); if(!tile) return;
+    if(tile.hasAttribute('data-add-species')){ openAddSpeciesModal(gid); return; }
     const sid = tile.getAttribute('data-species-id'); if(sid) openSpeciesModal(gid, sid);
   };
   host.onclick = openFromEvent;
   host.onkeydown = (e)=>{ if(e.key==='Enter' || e.key===' '){ e.preventDefault(); openFromEvent(e); } };
 
   if(panel && summary){
-    const setLabel = ()=>{ summary.textContent = `${panel.open ? 'Hide' : 'Show'} collection (${caught}/${species.length})`; };
+    const setLabel = ()=>{ summary.textContent = `${panel.open ? 'Hide' : 'Show'} collection (${caught}/${list.length})`; };
     setLabel();
     panel.ontoggle = setLabel;   // property assignment: safe to re-run each render
   }
@@ -550,6 +566,76 @@ async function renderSpeciesDetail(gid, game, speciesId, myId){
       await renderSpeciesDetail(gid, game, speciesId, myId);
     });
   });
+}
+
+// ============================================================
+// Add-species popup — CP-34
+// The owner-only "+" tile in the collection grid opens this. Same form and
+// logic as the (now-removed) "Add a species" section from Game Management:
+// the name field with suggested-fish autocomplete, a points field, and an
+// optional custom image. Reuses addSpecies() + initSpeciesArtPicker().
+// ============================================================
+const ADD_SPECIES_FORM_HTML =
+  `<h2 style="margin:0 0 6px;">Add a species</h2>
+   <p class="small" style="margin:0 0 12px;">Type a species name — matching suggested fish show up to pick from. No match (or no suggested pick) uses the default silhouette. Upload your own image to override the art. Points can be 0 or negative.</p>
+   <div class="row" style="gap:10px; flex-wrap:wrap; align-items:flex-start;">
+     <div class="species-art-pick">
+       <div id="newSpeciesArt" class="fish-thumb"></div>
+       <label class="btn btn-ghost small" style="margin:0;">Upload image
+         <input id="newSpeciesImage" type="file" accept="image/*" hidden/>
+       </label>
+     </div>
+     <div class="autocomplete" style="flex:1; min-width:200px;">
+       <input id="newSpeciesName" type="text" placeholder="Species name" autocomplete="off"/>
+       <div id="newSpeciesSuggest" class="autocomplete-list"></div>
+     </div>
+     <input id="newSpeciesCatalog" type="hidden"/>
+     <label class="muted small" style="flex-direction:row; gap:4px; align-items:center;">pts
+       <input id="newSpeciesPoints" type="number" step="1" value="0" style="width:90px;"/>
+     </label>
+   </div>
+   <div class="row" style="margin-top:16px; justify-content:flex-end;">
+     <button id="addSpeciesBtn" class="btn" type="button">Add species</button>
+   </div>`;
+
+function ensureAddSpeciesModal(){
+  let ov = document.getElementById('addSpeciesModal');
+  if(ov) return ov;
+  ov = document.createElement('div');
+  ov.id = 'addSpeciesModal'; ov.className = 'modal-overlay';
+  ov.innerHTML =
+    `<div class="modal-card" role="dialog" aria-modal="true" aria-label="Add a species">
+       <button type="button" class="modal-close" aria-label="Close">✕</button>
+       <div id="addSpeciesBody"></div>
+     </div>`;
+  document.body.appendChild(ov);
+  ov.querySelector('.modal-close').addEventListener('click', closeAddSpeciesModal);
+  ov.addEventListener('click', (e)=>{ if(e.target===ov) closeAddSpeciesModal(); });
+  document.addEventListener('keydown', (e)=>{ if(e.key==='Escape' && ov.style.display==='flex') closeAddSpeciesModal(); });
+  return ov;
+}
+
+function closeAddSpeciesModal(){
+  const ov = document.getElementById('addSpeciesModal');
+  if(ov) ov.style.display='none';
+  document.body.classList.remove('modal-open');
+}
+
+function openAddSpeciesModal(gid){
+  const ov = ensureAddSpeciesModal();
+  // Fresh markup each open -> fresh form elements, so listeners never stack.
+  document.getElementById('addSpeciesBody').innerHTML = ADD_SPECIES_FORM_HTML;
+  ov.style.display = 'flex';
+  document.body.classList.add('modal-open');
+  initSpeciesArtPicker();
+  const btn = document.getElementById('addSpeciesBtn');
+  btn.addEventListener('click', async ()=>{
+    btn.disabled = true;
+    const ok = await addSpecies(gid);
+    btn.disabled = false;
+    if(ok){ closeAddSpeciesModal(); if(typeof _speciesCollectionRefresh === 'function') _speciesCollectionRefresh(); }
+  });
+  document.getElementById('newSpeciesName').focus();
 }
 
 // CP-16.5: catches-per-hour per player, counting only trips whose duration is
@@ -1443,11 +1529,9 @@ async function initGameSettings(){
     });
     refreshDirty();
   };
+  // Adding species now happens from the game page's collection grid ("+" tile);
+  // this editor just tunes points / big-fish thresholds for existing species.
   const refreshSpecies = ()=> renderSpeciesEditor(gid, afterSpeciesRender);
-  initSpeciesArtPicker();
-  document.getElementById('addSpeciesBtn').addEventListener('click', async ()=>{
-    if(await addSpecies(gid)) await refreshSpecies();
-  });
 
   // warn on tab switch / page leave with unsaved changes
   const anyDirty = ()=> gameTabDirty(saved) || catchTabDirty(saved, savedPoints, savedThresholds, savedNames);
