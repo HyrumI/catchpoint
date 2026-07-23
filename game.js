@@ -3017,14 +3017,21 @@ async function endTrip(gid, game, myId, trip){
   for(const e of es){
     const { data: created, error } = await sb.from('catches').insert({
       game_id: gid, user_id: myId, species_id: e.species_id,
-      weight: e.weight, length: e.length, bait: e.bait, location: e.location,
+      weight: e.weight, length: e.length, bait: e.bait,
+      // CP-16: each catch inherits the trip's location unless it was given its own.
+      location: e.location || trip.location || null,
       status: 'approved', caught_at: e.caught_at, time_manual: false, trip_id: trip.id
     }).select('id').single();
     if(error){ endBtn.disabled=false; return showBanner('Could not submit a catch: '+error.message, true); }
     if(e.photo_url) await sb.from('catch_photos').insert({ catch_id: created.id, url: e.photo_url, uploaded_by: myId });
   }
   await sb.from('trip_entries').delete().eq('trip_id', trip.id);
-  await sb.from('trips').update({ status:'ended', ended_at: new Date().toISOString() }).eq('id', trip.id);
+  // CP-16: end the trip at the last catch's time, not "now" — photos/details are
+  // often filled in well after fishing stops, which would otherwise inflate the
+  // trip's duration and hurt the catch-rate stat. Entries are ordered ascending
+  // by caught_at, so the last one is the latest. Skunked trips end now.
+  const endedAt = es.length ? es[es.length - 1].caught_at : new Date().toISOString();
+  await sb.from('trips').update({ status:'ended', ended_at: endedAt }).eq('id', trip.id);
   location.href = `player.html?id=${gid}&user=${myId}`;
 }
 
@@ -3070,6 +3077,20 @@ async function initTripView(){
     `<div class="muted small">${meta.join(' · ')}</div>` +
     (trip.notes ? `<p style="margin:8px 0 0;">${esc(trip.notes)}</p>` : '');
 
+  // CP-16: owner can delete an ended trip — either just the trip (its catches
+  // stay on the leaderboard, un-grouped) or the trip and its catches together.
+  const owner = document.getElementById('tvOwnerActions');
+  if(owner && profile.id === trip.user_id){
+    owner.style.display = '';
+    document.getElementById('tvDelTrip').onclick = ()=> deleteTripKeepCatches(gid, trip);
+    const delAll = document.getElementById('tvDelAll');
+    if(!cs.length){ delAll.style.display = 'none'; }
+    else {
+      delAll.textContent = `Delete trip + ${cs.length} catch${cs.length===1?'':'es'}`;
+      delAll.onclick = ()=> deleteTripAndCatches(gid, trip, cs);
+    }
+  }
+
   const host = document.getElementById('tvCatches');
   if(!cs.length){ host.innerHTML = '<div class="muted">Skunked — no catches this trip.</div>'; return; }
   const urlMap = await signedUrls(cs.map(c=>c.catch_photos?.[0]?.url));
@@ -3088,6 +3109,29 @@ async function initTripView(){
         </div>
       </div></a>`;
   }).join('');
+}
+
+// CP-16: delete an ended trip, keeping its finalized catches. catches.trip_id
+// is ON DELETE SET NULL, so the catches survive and simply lose their grouping.
+async function deleteTripKeepCatches(gid, trip){
+  if(!confirm('Delete this trip? Its catches stay on the leaderboard but will no longer be grouped in a trip. This cannot be undone.')) return;
+  const { error } = await sb.from('trips').delete().eq('id', trip.id);
+  if(error){ showBanner('Could not delete trip: '+error.message, true); return; }
+  location.href = `player.html?id=${gid}&user=${trip.user_id}`;
+}
+
+// CP-16: delete an ended trip AND every catch logged in it (removes them from
+// the leaderboard). Cleans up photo storage + catch_photos rows first.
+async function deleteTripAndCatches(gid, trip, catches){
+  if(!confirm(`Delete this trip AND its ${catches.length} catch${catches.length===1?'':'es'}? This removes them from the leaderboard and cannot be undone.`)) return;
+  const ids = catches.map(c=>c.id);
+  const paths = catches.flatMap(c=>(c.catch_photos||[]).map(p=>p.url)).filter(Boolean);
+  if(paths.length) await sb.storage.from('catch-photos').remove(paths);
+  await sb.from('catch_photos').delete().in('catch_id', ids);
+  const { error } = await sb.from('catches').delete().in('id', ids).eq('user_id', trip.user_id);
+  if(error){ showBanner('Could not delete catches: '+error.message, true); return; }
+  await sb.from('trips').delete().eq('id', trip.id);
+  location.href = `player.html?id=${gid}&user=${trip.user_id}`;
 }
 
 window.GamePages = {
