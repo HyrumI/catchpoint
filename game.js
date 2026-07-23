@@ -1155,21 +1155,17 @@ async function initPlayer(){
     ? `${s.biggest.weight} ${game.weight_unit}${s.biggest.species?' ('+s.biggest.species+')':''}`
     : '\u2014';
 
-  // Populate species filter from this player's unique species
-  const speciesSel = document.getElementById('plFilterSpecies');
-  if(speciesSel){
-    const playerSpecies = [...new Map(
-      (scoreCatches||[]).filter(c=>c.user_id===targetId && c.species)
-        .map(c=>[c.species.id, c.species])
-    ).values()].sort((a,b)=>a.name.localeCompare(b.name));
-    speciesSel.innerHTML = '<option value="">All species</option>' +
-      playerSpecies.map(s=>`<option value="${s.id}">${esc(s.name)}</option>`).join('');
-  }
+  // This player's unique species (id + name) — feeds the search suggestions and
+  // lets the query resolve a typed word to matching species ids.
+  const playerSpecies = [...new Map(
+    (scoreCatches||[]).filter(c=>c.user_id===targetId && c.species)
+      .map(c=>[c.species.id, c.species])
+  ).values()].sort((a,b)=>a.name.localeCompare(b.name));
+  _plPlayerSpecies = playerSpecies;
 
-  // CP-24: bait/location typeahead suggestions from this player's own catches
+  // Suggestion pool for the unified search: this player's species + the baits
+  // and locations they've used (CP-24 data, now surfaced in one type-ahead).
   const sugg = await fetchFieldSuggestions(gid, targetId);
-  fillDatalist('plBaitOptions', sugg.baits);
-  fillDatalist('plLocationOptions', sugg.locations);
 
   const isSelf = targetId === profile.id;
   const submitLink = document.getElementById('plSubmitLink');
@@ -1219,14 +1215,49 @@ async function initPlayer(){
     calHost._clear = ()=>{ selectedDate=null; calHost.dataset.selected=''; drawCal(); };
   }
 
-  speciesSel?.addEventListener('change', ()=> rerender(0));
-  document.getElementById('plFilterBait')?.addEventListener('input', ()=> rerender(0));
-  document.getElementById('plFilterLocation')?.addEventListener('input', ()=> rerender(0));
+  // Unified search: one type-ahead over this player's species, baits & locations.
+  // As you type it filters the list live; picking a suggestion just fills the box
+  // with that exact term. The search matches species name OR bait OR location.
+  const searchInput = document.getElementById('plSearch');
+  const searchBox   = document.getElementById('plSearchSuggest');
+  if(searchInput && searchBox){
+    const items = [
+      ...playerSpecies.map(s=>({ type:'Species',  label:s.name })),
+      ...sugg.baits.map(b=>({ type:'Bait',        label:b })),
+      ...sugg.locations.map(l=>({ type:'Location', label:l }))
+    ];
+    const hideBox = ()=>{ searchBox.style.display='none'; searchBox.innerHTML=''; };
+    const renderMatches = ()=>{
+      const q = searchInput.value.trim().toLowerCase();
+      if(!q){ hideBox(); return; }
+      const seen = new Set();
+      const matches = items.filter(it=>{
+        if(!it.label.toLowerCase().includes(q)) return false;
+        const key = it.type+'|'+it.label.toLowerCase();
+        if(seen.has(key)) return false;
+        seen.add(key); return true;
+      }).slice(0, 8);
+      if(!matches.length){ hideBox(); return; }
+      searchBox.innerHTML = matches.map(it=>
+        `<button type="button" class="autocomplete-item" data-label="${esc(it.label)}">${esc(it.label)} <span class="muted small">${it.type}</span></button>`
+      ).join('');
+      searchBox.style.display='block';
+    };
+    searchInput.addEventListener('input', ()=>{ renderMatches(); rerender(0); });
+    searchInput.addEventListener('focus', renderMatches);
+    searchInput.addEventListener('blur', ()=> setTimeout(hideBox, 150));
+    searchBox.addEventListener('mousedown', (e)=>{
+      const btn = e.target.closest('.autocomplete-item'); if(!btn) return;
+      e.preventDefault();   // keep focus so blur can't race the click
+      searchInput.value = btn.getAttribute('data-label');
+      hideBox();
+      rerender(0);
+    });
+  }
+
   document.getElementById('plFilterSort')?.addEventListener('change', ()=> rerender(0));
   document.getElementById('plFilterClear')?.addEventListener('click', ()=>{
-    if(speciesSel) speciesSel.value='';
-    const b=document.getElementById('plFilterBait'); if(b) b.value='';
-    const l=document.getElementById('plFilterLocation'); if(l) l.value='';
+    if(searchInput) searchInput.value='';
     const so=document.getElementById('plFilterSort'); if(so) so.value='date';
     calHost?._clear?.();
     rerender(0);
@@ -1309,15 +1340,15 @@ function renderCalendar(hostId, year, month, counts, selected){
      <div class="cal-grid">${cells}</div>`;
 }
 
+let _plPlayerSpecies = [];   // this player's species (id+name), set by initPlayer for search
+
 async function renderPlayerCatches(gid, game, scores, targetId, myId, page, isSelf=false){
   const host = document.getElementById('plCatches'); if(!host) return;
   host.innerHTML='<div class="muted">Loading\u2026</div>';
 
   const from = page * FEED_PAGE_SIZE;
   const to = from + FEED_PAGE_SIZE - 1;
-  const filterSpecies  = document.getElementById('plFilterSpecies')?.value || '';
-  const filterBait     = (document.getElementById('plFilterBait')?.value || '').trim();
-  const filterLocation = (document.getElementById('plFilterLocation')?.value || '').trim();
+  const search = (document.getElementById('plSearch')?.value || '').trim();
   const sortBy = document.getElementById('plFilterSort')?.value || 'date';
   const filterDate = document.getElementById('plCalendar')?.dataset.selected || ''; // CP-22
 
@@ -1326,9 +1357,19 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page, isSe
     .eq('game_id', gid).eq('user_id', targetId)
     .order(sortBy === 'weight' ? 'weight' : 'caught_at', { ascending: false, nullsFirst: false })
     .range(from, to);
-  if(filterSpecies)  query = query.eq('species_id', filterSpecies);
-  if(filterBait)     query = query.ilike('bait', `%${filterBait}%`);
-  if(filterLocation) query = query.ilike('location', `%${filterLocation}%`);
+  if(search){
+    // One search box over species / bait / location. Strip characters that would
+    // break the PostgREST or-filter parser, then match bait/location by substring
+    // and species by resolving the term to this player's matching species ids.
+    const safe = search.replace(/[,()*]/g, ' ').trim();
+    if(safe){
+      const lc = safe.toLowerCase();
+      const ids = _plPlayerSpecies.filter(s=>s.name.toLowerCase().includes(lc)).map(s=>s.id);
+      const ors = [`bait.ilike.*${safe}*`, `location.ilike.*${safe}*`];
+      if(ids.length) ors.push(`species_id.in.(${ids.join(',')})`);
+      query = query.or(ors.join(','));
+    }
+  }
   if(filterDate){    // CP-22: single-day window in local time [day, next day)
     const [y,mo,d] = filterDate.split('-').map(Number);
     query = query.gte('caught_at', new Date(y, mo-1, d).toISOString())
@@ -1346,7 +1387,7 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page, isSe
   (reqResult.data||[]).forEach(r=>{ reqStatus[r.species_id]=r.status; });
   const appealed = new Set((appealResult.data||[]).map(a=>a.species_id));
 
-  const hasFilter = filterSpecies || filterBait || filterLocation || filterDate;
+  const hasFilter = search || filterDate;
   if(cs.length === 0 && page === 0){
     host.innerHTML = `<div class="muted">${hasFilter ? 'No catches match the filter.' : 'No catches yet.'}</div>`;
     return;

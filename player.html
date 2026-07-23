@@ -57,13 +57,10 @@
       </div>
       <div id="plCalendar" class="calendar"></div>
       <div class="row" style="gap:8px; flex-wrap:wrap; margin-bottom:12px;">
-        <select id="plFilterSpecies" style="flex:1; min-width:140px;">
-          <option value="">All species</option>
-        </select>
-        <input id="plFilterBait" type="text" list="plBaitOptions" placeholder="Bait…" style="flex:1; min-width:110px;"/>
-        <datalist id="plBaitOptions"></datalist>
-        <input id="plFilterLocation" type="text" list="plLocationOptions" placeholder="Location…" style="flex:1; min-width:110px;"/>
-        <datalist id="plLocationOptions"></datalist>
+        <div class="autocomplete" style="flex:1; min-width:200px;">
+          <input id="plSearch" type="text" placeholder="Search species, bait, or location…" autocomplete="off"/>
+          <div id="plSearchSuggest" class="autocomplete-list"></div>
+        </div>
         <select id="plFilterSort" style="width:auto;">
           <option value="date">Newest first</option>
           <option value="weight">Heaviest first</option>
