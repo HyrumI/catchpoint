@@ -1270,6 +1270,7 @@ async function initGameSettings(){
     refreshDirty();
   };
   const refreshSpecies = ()=> renderSpeciesEditor(gid, afterSpeciesRender);
+  initSpeciesArtPicker();
   document.getElementById('addSpeciesBtn').addEventListener('click', async ()=>{
     if(await addSpecies(gid)) await refreshSpecies();
   });
@@ -1500,27 +1501,112 @@ async function renderReassignRows(gid, game, nameMap, opts, page){
   };
 }
 
+// CP-34: upload a custom species image to the public `species-images`
+// bucket, keyed <gid>/<speciesId>. Mirrors uploadAvatar; returns the path.
+async function uploadSpeciesImage(gid, speciesId, file){
+  const compressed = await compressImage(file, 600, 0.85);
+  const path = `${gid}/${speciesId}`;
+  const up = await sb.storage.from('species-images').upload(path, compressed, {
+    upsert:true, contentType: compressed.type || 'image/jpeg'
+  });
+  if(up.error) throw new Error(up.error.message);
+  return path;
+}
+
 async function addSpecies(gid){
   const name = txt('newSpeciesName');
   const points = intVal('newSpeciesPoints', 0);
   if(!name){ showBanner('Enter a species name.', true); return false; }
-  const { error } = await sb.from('species').insert({ game_id:gid, name, points, status:'active' });
+  const fileInput = document.getElementById('newSpeciesImage');
+  const file = fileInput && fileInput.files && fileInput.files[0];
+  // A custom upload wins over a catalog pick; otherwise use the catalog key.
+  const catSel = document.getElementById('newSpeciesCatalog');
+  const catalog_key = (!file && catSel && catSel.value) ? catSel.value : null;
+
+  const { data: row, error } = await sb.from('species')
+    .insert({ game_id:gid, name, points, status:'active', catalog_key })
+    .select('id').single();
   if(error){
     if(error.code==='23505') showBanner('A species with that name already exists in this game.', true);
     else showBanner('Could not add species: '+error.message, true);
     return false;
   }
+
+  let msg = 'Added '+name+'.', isErr = false;
+  if(file){
+    try{
+      const path = await uploadSpeciesImage(gid, row.id, file);
+      const { error: upErr } = await sb.from('species').update({ image_path:path }).eq('id', row.id);
+      if(upErr){ msg = 'Added '+name+', but its image could not be saved: '+upErr.message; isErr = true; }
+    }catch(e){ msg = 'Added '+name+', but the image upload failed: '+e.message; isErr = true; }
+  }
+  resetSpeciesArtPicker();
   document.getElementById('newSpeciesName').value='';
   document.getElementById('newSpeciesPoints').value='0';
-  showBanner('Added '+name+'.');
+  showBanner(msg, isErr);
   return true;
+}
+
+// CP-34: suggested-fish picker + image preview for the "Add a species" form.
+// #newSpeciesCatalog is a hidden input holding the chosen suggested-fish key.
+function updateNewSpeciesArt(){
+  const host = document.getElementById('newSpeciesArt'); if(!host) return;
+  const fileInput = document.getElementById('newSpeciesImage');
+  const file = fileInput && fileInput.files && fileInput.files[0];
+  if(file){ fileToDataURL(file).then(src=>{ host.innerHTML = `<img class="fish-art" src="${src}" alt=""/>`; }).catch(()=>{}); return; }
+  const key = document.getElementById('newSpeciesCatalog')?.value || null;
+  host.innerHTML = speciesArtHTML({ catalog_key: key });
+}
+
+// Reflect the current suggested-fish selection in the tile row's highlight.
+function markSuggestedSelection(){
+  const key = document.getElementById('newSpeciesCatalog')?.value || '';
+  document.querySelectorAll('#suggestedFish .suggested-tile').forEach(t=>{
+    t.classList.toggle('selected', t.getAttribute('data-key') === key);
+  });
+}
+
+function resetSpeciesArtPicker(){
+  const cat = document.getElementById('newSpeciesCatalog'); if(cat) cat.value='';
+  const img = document.getElementById('newSpeciesImage');    if(img) img.value='';
+  markSuggestedSelection();
+  updateNewSpeciesArt();
+}
+
+function initSpeciesArtPicker(){
+  const cat = document.getElementById('newSpeciesCatalog'); if(!cat) return;
+  const img = document.getElementById('newSpeciesImage');
+  const nameInput = document.getElementById('newSpeciesName');
+  const row = document.getElementById('suggestedFish');
+  if(row){
+    row.innerHTML = suggestedFishHTML();
+    row.addEventListener('click', (e)=>{
+      const tile = e.target.closest('.suggested-tile'); if(!tile) return;
+      const key = tile.getAttribute('data-key');
+      // Toggle: clicking the selected fish again clears it.
+      cat.value = (cat.value === key) ? '' : key;
+      if(cat.value){
+        if(img) img.value='';                        // a suggested pick drops any upload
+        const entry = catalogByKey(cat.value);
+        if(entry && nameInput && !nameInput.value.trim()) nameInput.value = entry.name;
+      }
+      markSuggestedSelection();
+      updateNewSpeciesArt();
+    });
+  }
+  if(img) img.addEventListener('change', ()=>{
+    if(img.files && img.files[0]){ cat.value=''; markSuggestedSelection(); }  // upload drops the suggested pick
+    updateNewSpeciesArt();
+  });
+  markSuggestedSelection();
+  updateNewSpeciesArt();
 }
 
 async function renderSpeciesEditor(gid, afterRender){
   const host = document.getElementById('speciesEditor'); if(!host) return;
   host.innerHTML='';
   const { data: species, error } = await sb.from('species')
-    .select('id, name, points, status, big_fish_threshold').eq('game_id', gid).in('status', ['active','retired'])
+    .select('id, name, points, status, big_fish_threshold, catalog_key, image_path').eq('game_id', gid).in('status', ['active','retired'])
     .order('status').order('name');
   if(error){ showBanner('Could not load species: '+error.message, true); return; }
   if(!species || species.length===0){
@@ -1533,9 +1619,15 @@ async function renderSpeciesEditor(gid, afterRender){
     const retired = s.status==='retired';
     const row=document.createElement('div'); row.className='ex-row';
     row.innerHTML = `
-      <div class="ex-left" style="flex:1; align-items:center;">
-        <strong>${esc(s.name)}</strong>
-        ${retired?'<span class="muted">(retired)</span>':''}
+      <div class="ex-left" style="flex:1; align-items:center; flex-direction:row; gap:10px;">
+        <div class="fish-thumb" data-thumb="${s.id}">${speciesArtHTML(s)}</div>
+        <div class="stack" style="gap:4px;">
+          <div><strong>${esc(s.name)}</strong> ${retired?'<span class="muted">(retired)</span>':''}</div>
+          ${retired ? '' : `<div class="row" style="gap:6px; align-items:center; flex-wrap:wrap;">
+            <select data-catalog="${s.id}" class="small">${catalogOptionsHTML(s.catalog_key, 'Custom / no catalog')}</select>
+            <label class="btn btn-ghost small" style="margin:0;">Upload<input type="file" accept="image/*" hidden data-artfile="${s.id}"/></label>
+          </div>`}
+        </div>
       </div>
       <div class="row" style="gap:8px; align-items:center;">
         <label class="muted small" style="flex-direction:row; gap:4px; align-items:center;">pts
@@ -1573,6 +1665,38 @@ async function renderSpeciesEditor(gid, afterRender){
       const { error } = await sb.from('species').update({ status:'active' }).eq('id', id);
       if(error) return showBanner('Could not un-retire: '+error.message, true);
       await renderSpeciesEditor(gid, afterRender);
+    }
+  };
+
+  // CP-34: per-row art changes — pick a catalog fish or upload an image.
+  // Thumbnails update in place so unsaved points/threshold edits survive.
+  host.onchange = async (e)=>{
+    const catSel  = e.target.closest('select[data-catalog]');
+    const artFile = e.target.closest('input[data-artfile]');
+    if(catSel){
+      const id = catSel.getAttribute('data-catalog');
+      const key = catSel.value || null;
+      const patch = key ? { catalog_key:key, image_path:null } : { catalog_key:null };
+      const { error } = await sb.from('species').update(patch).eq('id', id);
+      if(error) return showBanner('Could not update art: '+error.message, true);
+      if(key){
+        const thumb = host.querySelector(`[data-thumb="${id}"]`);
+        if(thumb) thumb.innerHTML = speciesArtHTML({ catalog_key:key });
+      } else {
+        await renderSpeciesEditor(gid, afterRender);   // show uploaded image / generic
+      }
+    } else if(artFile){
+      const id = artFile.getAttribute('data-artfile');
+      const file = artFile.files && artFile.files[0]; if(!file) return;
+      try{
+        const path = await uploadSpeciesImage(gid, id, file);
+        const { error } = await sb.from('species').update({ image_path:path, catalog_key:null }).eq('id', id);
+        if(error) return showBanner('Could not save image: '+error.message, true);
+        const sel = host.querySelector(`select[data-catalog="${id}"]`); if(sel) sel.value='';
+        const thumb = host.querySelector(`[data-thumb="${id}"]`);
+        if(thumb){ const src = await fileToDataURL(file); thumb.innerHTML = `<img class="fish-art" src="${src}" alt=""/>`; }
+        showBanner('Image updated.');
+      }catch(err){ showBanner('Image upload failed: '+err.message, true); }
     }
   };
 }
