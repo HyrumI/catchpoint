@@ -453,11 +453,13 @@ hr{ border:none; border-top:1px solid var(--line); margin:16px 0; }
   width:100%; height:52px; color:var(--brand);
   display:flex; align-items:center; justify-content:center;
 }
+.fish-points{ font-size:.72rem; font-weight:700; color:var(--brand); }
 .fish-name{ font-size:.8rem; line-height:1.2; overflow-wrap:break-word; word-break:break-word; }
 .fish-count{ font-size:.8rem; font-weight:700; color:var(--brand); }
-/* Uncaught species: greyed-out silhouette, muted name, no count. */
+/* Uncaught species: greyed-out silhouette, muted name/points, no count. */
 .fish-tile.locked .fish-cell{ filter:grayscale(1); opacity:.4; }
 .fish-tile.locked .fish-name{ color:var(--muted); }
+.fish-tile.locked .fish-points{ color:var(--muted); }
 
 /* CP-21: collapsible species list — summary styled as a ghost-button toggle */
 .species-summary{

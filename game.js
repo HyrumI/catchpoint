@@ -302,7 +302,6 @@ async function initGameView(){
   if(refreshBtn) refreshBtn.addEventListener('click', ()=>refreshGameBoards(gid, game, profile.id, isViewer));
 
   await refreshGameBoards(gid, game, profile.id, isViewer);
-  await renderSpeciesPublic(gid);
 
   // CP-23: refresh boards after a catch-modal action; auto-open on deep link
   _catchModalRefresh = ()=> refreshGameBoards(gid, game, profile.id, isViewer);
@@ -351,7 +350,7 @@ async function renderSpeciesCollection(hostId, gid, catches, userId){
   const summary = document.getElementById(hostId + 'Summary');
 
   const { data: species, error } = await sb.from('species')
-    .select('id, name, catalog_key, image_path')
+    .select('id, name, points, catalog_key, image_path')
     .eq('game_id', gid).eq('status', 'active').order('name');
   if(error){ host.innerHTML = ''; if(panel) panel.style.display = 'none'; return; }
   if(!species || species.length === 0){
@@ -379,6 +378,7 @@ async function renderSpeciesCollection(hostId, gid, catches, userId){
     rows.map(({s,n})=>
       `<div class="fish-tile${n>0 ? '' : ' locked'}">` +
         `<div class="fish-cell">${speciesArtHTML(s)}</div>` +
+        `<div class="fish-points">${s.points} pts</div>` +
         `<div class="fish-name">${esc(s.name)}</div>` +
         (n>0 ? `<div class="fish-count">×${n}</div>` : '') +
       `</div>`
@@ -585,38 +585,6 @@ async function renderFeed(gid, game, scores, myId, page, isViewer){
     const row = e.target.closest('[data-catch]');
     if(row) await openCatchModal(gid, row.getAttribute('data-catch'));
   };
-}
-
-async function renderSpeciesPublic(gid){
-  const host = document.getElementById('speciesList'); if(!host) return;
-  host.innerHTML='';
-  const { data: species, error } = await sb.from('species')
-    .select('id, name, points, catalog_key, image_path').eq('game_id', gid).eq('status','active')
-    .order('points', { ascending:false }).order('name');
-  if(error){ showBanner('Could not load species: '+error.message, true); return; }
-  // CP-21: collapsible panel — toggle label reflects the count and open state
-  const n = species ? species.length : 0;
-  const panel = document.getElementById('speciesPanel');
-  const summary = document.getElementById('speciesSummary');
-  if(panel && summary){
-    const setLabel = ()=>{ summary.textContent = `${panel.open ? 'Hide' : 'Show'} species (${n})`; };
-    setLabel();
-    panel.addEventListener('toggle', setLabel);
-  }
-  if(!species || species.length===0){
-    host.innerHTML = '<div class="muted">No species set up yet.</div>'; return;
-  }
-  const frag=document.createDocumentFragment();
-  species.forEach(s=>{
-    const row=document.createElement('div'); row.className='ex-row';
-    row.innerHTML =
-      `<div class="ex-left" style="align-items:center; flex-direction:row; gap:10px;">` +
-        `<div class="fish-thumb">${speciesArtHTML(s)}</div>` +
-        `<strong>${esc(s.name)}</strong>` +
-      `</div><div class="bounty-chip">${s.points} pts</div>`;
-    frag.appendChild(row);
-  });
-  host.appendChild(frag);
 }
 
 // ============================================================
