@@ -105,14 +105,3 @@ function speciesArtHTML(species){
   if(url) return `<img class="fish-art" src="${url}" alt="" loading="lazy" onerror="fishImgError(this)"/>`;
   return GENERIC_FISH_SVG;
 }
-
-// Clickable "suggested fish" tiles for the Add-a-species form.
-function suggestedFishHTML(){
-  if(!FISH_CATALOG.length) return '<div class="muted small">No suggested fish yet.</div>';
-  return FISH_CATALOG.map(f =>
-    `<button type="button" class="suggested-tile" data-key="${f.key}" title="${f.name}">` +
-      `<span class="fish-cell">${speciesArtHTML(f)}</span>` +
-      `<span class="fish-name">${f.name}</span>` +
-    `</button>`
-  ).join('');
-}

@@ -591,7 +591,7 @@ async function renderSpeciesPublic(gid){
   const host = document.getElementById('speciesList'); if(!host) return;
   host.innerHTML='';
   const { data: species, error } = await sb.from('species')
-    .select('id, name, points').eq('game_id', gid).eq('status','active')
+    .select('id, name, points, catalog_key, image_path').eq('game_id', gid).eq('status','active')
     .order('points', { ascending:false }).order('name');
   if(error){ showBanner('Could not load species: '+error.message, true); return; }
   // CP-21: collapsible panel — toggle label reflects the count and open state
@@ -609,7 +609,11 @@ async function renderSpeciesPublic(gid){
   const frag=document.createDocumentFragment();
   species.forEach(s=>{
     const row=document.createElement('div'); row.className='ex-row';
-    row.innerHTML = `<div><strong>${esc(s.name)}</strong></div><div class="bounty-chip">${s.points} pts</div>`;
+    row.innerHTML =
+      `<div class="ex-left" style="align-items:center; flex-direction:row; gap:10px;">` +
+        `<div class="fish-thumb">${speciesArtHTML(s)}</div>` +
+        `<strong>${esc(s.name)}</strong>` +
+      `</div><div class="bounty-chip">${s.points} pts</div>`;
     frag.appendChild(row);
   });
   host.appendChild(frag);
@@ -1161,13 +1165,16 @@ function writeField(id, type, val){
 function gameTabDirty(saved){
   return GAME_FIELDS.some(([id,t,col])=> readField(id,t) !== saved[col]);
 }
-function catchTabDirty(saved, savedPoints, savedThresholds){
+function catchTabDirty(saved, savedPoints, savedThresholds, savedNames){
   if(BONUS_FIELDS.some(([id,t,col])=> readField(id,t) !== saved[col])) return true;
   const pointsDirty = [...document.querySelectorAll('input[data-points]')].some(inp=>{
     const v = parseInt(inp.value, 10);
     return Number.isFinite(v) && v !== savedPoints[inp.getAttribute('data-points')];
   });
   if(pointsDirty) return true;
+  const namesDirty = [...document.querySelectorAll('input[data-name]')].some(inp=>
+    inp.value.trim() !== savedNames[inp.getAttribute('data-name')]);
+  if(namesDirty) return true;
   return [...document.querySelectorAll('input[data-bigfish]')].some(inp=>
     readThreshold(inp) !== savedThresholds[inp.getAttribute('data-bigfish')]);
 }
@@ -1188,7 +1195,7 @@ function readThreshold(inp){
   const n = parseFloat(v); return Number.isFinite(n) ? n : null;
 }
 
-async function saveCatchTab(gid, saved, savedPoints, savedThresholds){
+async function saveCatchTab(gid, saved, savedPoints, savedThresholds, savedNames){
   // required numeric fields must parse; checkboxes and the nullable threshold are exempt
   for(const [id,t] of BONUS_FIELDS){
     if((t==='int' || t==='float') && readField(id,t) === null){
@@ -1197,6 +1204,12 @@ async function saveCatchTab(gid, saved, savedPoints, savedThresholds){
   }
   const update = {};
   BONUS_FIELDS.forEach(([id,t,col])=>{ const v = readField(id,t); if(v !== saved[col]) update[col] = v; });
+  const nameChanges = [];
+  document.querySelectorAll('input[data-name]').forEach(inp=>{
+    const sid = inp.getAttribute('data-name');
+    const v = inp.value.trim();
+    if(v && v !== savedNames[sid]) nameChanges.push({ sid, name:v });
+  });
   const pointChanges = [];
   document.querySelectorAll('input[data-points]').forEach(inp=>{
     const sid = inp.getAttribute('data-points');
@@ -1213,6 +1226,15 @@ async function saveCatchTab(gid, saved, savedPoints, savedThresholds){
     const { error } = await sb.from('games').update(update).eq('id', gid);
     if(error){ showBanner('Could not save bonus rules: '+error.message, true); return false; }
     Object.assign(saved, update);
+  }
+  for(const nc of nameChanges){
+    const { error } = await sb.from('species').update({ name:nc.name }).eq('id', nc.sid);
+    if(error){
+      const msg = error.code==='23505' ? `Could not rename to "${nc.name}": a species with that name already exists.` : 'Could not save species name: '+error.message;
+      showBanner(msg, true);
+      return false;
+    }
+    savedNames[nc.sid] = nc.name;
   }
   for(const pc of pointChanges){
     const { error } = await sb.from('species').update({ points:pc.points }).eq('id', pc.sid);
@@ -1268,26 +1290,28 @@ async function initGameSettings(){
   [...GAME_FIELDS, ...BONUS_FIELDS].forEach(([id,t,col])=>{ saved[col] = readField(id,t); });
   let savedPoints = {};      // speciesId -> last-saved points
   let savedThresholds = {};  // speciesId -> last-saved big-fish threshold (or null)
+  let savedNames = {};       // speciesId -> last-saved name
 
   const saveGameBtn  = document.getElementById('saveGameBtn');
   const saveCatchBtn = document.getElementById('saveCatchBtn');
   const refreshDirty = ()=>{
     saveGameBtn.disabled  = !gameTabDirty(saved);
-    saveCatchBtn.disabled = !catchTabDirty(saved, savedPoints, savedThresholds);
+    saveCatchBtn.disabled = !catchTabDirty(saved, savedPoints, savedThresholds, savedNames);
   };
   ['panel-game','panel-catch'].forEach(pid=>{
     const p = document.getElementById(pid);
     p.addEventListener('input',  refreshDirty);
     p.addEventListener('change', refreshDirty);
   });
-  saveGameBtn.addEventListener('click',  async ()=>{ saveGameBtn.disabled = true;  await saveGameTab(gid, saved);                                refreshDirty(); });
-  saveCatchBtn.addEventListener('click', async ()=>{ saveCatchBtn.disabled = true; await saveCatchTab(gid, saved, savedPoints, savedThresholds); refreshDirty(); });
+  saveGameBtn.addEventListener('click',  async ()=>{ saveGameBtn.disabled = true;  await saveGameTab(gid, saved);                                              refreshDirty(); });
+  saveCatchBtn.addEventListener('click', async ()=>{ saveCatchBtn.disabled = true; await saveCatchTab(gid, saved, savedPoints, savedThresholds, savedNames); refreshDirty(); });
 
   const afterSpeciesRender = (species)=>{
-    savedPoints = {}; savedThresholds = {};
+    savedPoints = {}; savedThresholds = {}; savedNames = {};
     species.forEach(s=>{
       savedPoints[s.id] = s.points;
       savedThresholds[s.id] = s.big_fish_threshold == null ? null : Number(s.big_fish_threshold);
+      savedNames[s.id] = s.name;
     });
     refreshDirty();
   };
@@ -1298,9 +1322,9 @@ async function initGameSettings(){
   });
 
   // warn on tab switch / page leave with unsaved changes
-  const anyDirty = ()=> gameTabDirty(saved) || catchTabDirty(saved, savedPoints, savedThresholds);
+  const anyDirty = ()=> gameTabDirty(saved) || catchTabDirty(saved, savedPoints, savedThresholds, savedNames);
   window.settingsCanLeaveTab = (cur)=>{
-    const dirty = (cur==='game' && gameTabDirty(saved)) || (cur==='catch' && catchTabDirty(saved, savedPoints, savedThresholds));
+    const dirty = (cur==='game' && gameTabDirty(saved)) || (cur==='catch' && catchTabDirty(saved, savedPoints, savedThresholds, savedNames));
     if(!dirty) return true;
     if(!confirm('You have unsaved changes in this tab. Discard them?')) return false;
     [...GAME_FIELDS, ...BONUS_FIELDS].forEach(([id,t,col])=> writeField(id,t,saved[col]));
@@ -1569,8 +1593,8 @@ async function addSpecies(gid){
   return true;
 }
 
-// CP-34: suggested-fish picker + image preview for the "Add a species" form.
-// #newSpeciesCatalog is a hidden input holding the chosen suggested-fish key.
+// CP-34: image preview for the "Add a species" form, driven by the
+// #newSpeciesCatalog dropdown (its value is the chosen suggested-fish key).
 function updateNewSpeciesArt(){
   const host = document.getElementById('newSpeciesArt'); if(!host) return;
   const fileInput = document.getElementById('newSpeciesImage');
@@ -1580,47 +1604,31 @@ function updateNewSpeciesArt(){
   host.innerHTML = speciesArtHTML({ catalog_key: key });
 }
 
-// Reflect the current suggested-fish selection in the tile row's highlight.
-function markSuggestedSelection(){
-  const key = document.getElementById('newSpeciesCatalog')?.value || '';
-  document.querySelectorAll('#suggestedFish .suggested-tile').forEach(t=>{
-    t.classList.toggle('selected', t.getAttribute('data-key') === key);
-  });
-}
-
 function resetSpeciesArtPicker(){
   const cat = document.getElementById('newSpeciesCatalog'); if(cat) cat.value='';
   const img = document.getElementById('newSpeciesImage');    if(img) img.value='';
-  markSuggestedSelection();
   updateNewSpeciesArt();
 }
 
+// CP-34: suggested-fish dropdown for the "Add a species" form, matching the
+// per-row catalog picker in the species editor below.
 function initSpeciesArtPicker(){
   const cat = document.getElementById('newSpeciesCatalog'); if(!cat) return;
   const img = document.getElementById('newSpeciesImage');
   const nameInput = document.getElementById('newSpeciesName');
-  const row = document.getElementById('suggestedFish');
-  if(row){
-    row.innerHTML = suggestedFishHTML();
-    row.addEventListener('click', (e)=>{
-      const tile = e.target.closest('.suggested-tile'); if(!tile) return;
-      const key = tile.getAttribute('data-key');
-      // Toggle: clicking the selected fish again clears it.
-      cat.value = (cat.value === key) ? '' : key;
-      if(cat.value){
-        if(img) img.value='';                        // a suggested pick drops any upload
-        const entry = catalogByKey(cat.value);
-        if(entry && nameInput && !nameInput.value.trim()) nameInput.value = entry.name;
-      }
-      markSuggestedSelection();
-      updateNewSpeciesArt();
-    });
-  }
-  if(img) img.addEventListener('change', ()=>{
-    if(img.files && img.files[0]){ cat.value=''; markSuggestedSelection(); }  // upload drops the suggested pick
+  cat.innerHTML = catalogOptionsHTML('', 'Suggested fish (optional)');
+  cat.addEventListener('change', ()=>{
+    if(cat.value){
+      if(img) img.value='';                        // a suggested pick drops any upload
+      const entry = catalogByKey(cat.value);
+      if(entry && nameInput && !nameInput.value.trim()) nameInput.value = entry.name;
+    }
     updateNewSpeciesArt();
   });
-  markSuggestedSelection();
+  if(img) img.addEventListener('change', ()=>{
+    if(img.files && img.files[0]) cat.value='';   // upload drops the suggested pick
+    updateNewSpeciesArt();
+  });
   updateNewSpeciesArt();
 }
 
@@ -1644,7 +1652,9 @@ async function renderSpeciesEditor(gid, afterRender){
       <div class="ex-left" style="flex:1; align-items:center; flex-direction:row; gap:10px;">
         <div class="fish-thumb" data-thumb="${s.id}">${speciesArtHTML(s)}</div>
         <div class="stack" style="gap:4px;">
-          <div><strong>${esc(s.name)}</strong> ${retired?'<span class="muted">(retired)</span>':''}</div>
+          ${retired
+            ? `<div><strong>${esc(s.name)}</strong> <span class="muted">(retired)</span></div>`
+            : `<input type="text" value="${esc(s.name)}" data-name="${s.id}" style="font-weight:700; min-width:140px;"/>`}
           ${retired ? '' : `<div class="row" style="gap:6px; align-items:center; flex-wrap:wrap;">
             <select data-catalog="${s.id}" class="small">${catalogOptionsHTML(s.catalog_key, 'Custom / no catalog')}</select>
             <label class="btn btn-ghost small" style="margin:0;">Upload<input type="file" accept="image/*" hidden data-artfile="${s.id}"/></label>

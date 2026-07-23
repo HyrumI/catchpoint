@@ -438,22 +438,6 @@ hr{ border:none; border-top:1px solid var(--line); margin:16px 0; }
 .species-art-pick{ display:flex; flex-direction:column; gap:6px; align-items:center; }
 .species-art-pick .fish-thumb{ width:76px; height:54px; }
 
-/* CP-34: suggested-fish tiles in the Add-a-species form (horizontal scroll). */
-.suggested-row{
-  display:flex; gap:8px; overflow-x:auto; padding:2px 2px 6px;
-}
-.suggested-tile{
-  flex:none; width:84px; cursor:pointer; text-align:center;
-  display:flex; flex-direction:column; align-items:center; gap:4px;
-  padding:8px 6px; border:1px solid var(--line); border-radius:var(--radius-sm);
-  background:rgba(255,255,255,.03); color:var(--brand);
-  font:inherit; transition:border-color .15s ease, background .15s ease;
-}
-.suggested-tile:hover{ border-color:#3a3a45; background:rgba(255,255,255,.06); }
-.suggested-tile.selected{ border-color:var(--brand); background:rgba(230,184,77,.12); }
-.suggested-tile .fish-cell{ height:40px; }
-.suggested-tile .fish-name{ font-size:.72rem; color:var(--text); line-height:1.15; }
-
 /* CP-34: the species collection grid ("Fish Dex"). */
 .species-collection{
   display:grid; grid-template-columns:repeat(auto-fill, minmax(96px,1fr));
