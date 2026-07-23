@@ -514,6 +514,11 @@ hr{ border:none; border-top:1px solid var(--line); margin:16px 0; }
 .species-info{ margin-top:6px; }
 .species-info > .species-summary{ display:inline-flex; }
 .species-desc{ white-space:pre-wrap; line-height:1.55; margin:8px 0 0; }
+/* Owner editing controls inside the popup */
+.species-name-input{ font-size:1.15rem; font-weight:700; width:100%; }
+.species-art-edit{ display:flex; gap:8px; align-items:center; flex-wrap:wrap; margin-top:8px; max-width:186px; }
+.species-art-edit select{ min-width:0; flex:1; }
+.species-owner-danger{ margin-top:16px; border-top:1px solid var(--line); padding-top:12px; }
 
 /* CP-21: collapsible species list — summary styled as a ghost-button toggle */
 .species-summary{
