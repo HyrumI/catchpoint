@@ -945,6 +945,16 @@ async function renderFeed(gid, game, scores, myId, page, isViewer){
 // ============================================================
 // Highlights carousels (CP-29, CP-31)
 // ============================================================
+
+// Fisher-Yates shuffle (in place). Carousels keep the same set of photos but
+// randomize their order on each load, so the same picture isn't always first.
+function shuffle(arr){
+  for(let i = arr.length - 1; i > 0; i--){
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
 function initCarousel(el){
   requestAnimationFrame(()=>{
     const origCards = [...el.querySelectorAll('.carousel-card')];
@@ -1033,6 +1043,7 @@ async function renderGameCarousel(gid, game, scoreCatches, scores){
     const photo = (c.catch_photos||[])[0]?.url||null;
     return { id, tags: tagMap[id], photo, species: c.species?.name||'?' };
   }).filter(i=>i.photo);
+  shuffle(items);   // same photos, random order each load
 
   if(!items.length){ host.innerHTML=''; return; }
 
@@ -1083,6 +1094,7 @@ async function renderPlayerCarousel(gid, game, targetId){
   }
 
   if(!items.length){ host.innerHTML=''; return; }
+  shuffle(items);   // same photos, random order each load
 
   const urlMap = await signedUrls(items.map(c=>(c.catch_photos||[])[0].url));
   const cards = items.map(c=>{
