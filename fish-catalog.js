@@ -22,7 +22,7 @@ const FISH_CATALOG = [
   { key:'bear-river-cutthroat', name:'Bear River Cutthroat', img:'assets/fish/bear-river-cutthroat.png' },
   { key:'black-bullhead-catfish', name:'Black Bullhead Catfish', img:'assets/fish/black-bullhead-catfish.png' },
   { key:'black-crappie', name:'Black Crappie', img:'assets/fish/black-crappie.png' },
-  { key:'blue-gill', name:'Blue Gill', img:'assets/fish/blue-gill.png' },
+  { key:'blue-gill', name:'Bluegill', img:'assets/fish/blue-gill.png' },
   { key:'bonneville-cisco', name:'Bonneville Cisco', img:'assets/fish/bonneville-cisco.png' },
   { key:'bonneville-cutthroat', name:'Bonneville Cutthroat', img:'assets/fish/bonneville-cutthroat.png' },
   { key:'bonneville-whitefish', name:'Bonneville Whitefish', img:'assets/fish/bonneville-whitefish.png' },
