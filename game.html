@@ -45,6 +45,21 @@
         <span class="muted small">Join code: </span><span id="joinCodeDisplay" class="bounty-chip" style="font-size:.85rem;"></span>
       </div>
 
+      <!-- Owner-only: pending species suggestions + valuation requests. Shown only when something is pending. -->
+      <section id="ownerDecisionsCard" class="section" style="display:none; margin:16px 0 0; border:1px solid var(--brand-strong); background:rgba(230,184,77,.06);">
+        <h2 style="margin-top:0;">Needs your review</h2>
+        <section id="pendingSpeciesSection" style="display:none;">
+          <h3 style="margin:0 0 6px;">Pending species suggestions</h3>
+          <p class="small" style="margin:0 0 8px;">Set a point value and approve, or reject. Rejected names can't be suggested again (anglers may appeal once).</p>
+          <div id="pendingSpecies" class="stack"></div>
+        </section>
+        <section id="valuationSection" style="display:none; margin-top:16px;">
+          <h3 style="margin:0 0 6px;">Valuation requests</h3>
+          <p class="small" style="margin:0 0 8px;">Approving sets the species' points for everyone (retroactively). Denying locks that one requester from asking again.</p>
+          <div id="valuationRequests" class="stack"></div>
+        </section>
+      </section>
+
       <div class="row" style="justify-content:space-between; align-items:center; margin:18px 0 8px;">
         <h2 style="margin:0;">Leaderboard</h2>
         <button id="refreshBtn" class="btn btn-ghost" type="button">Refresh</button>
