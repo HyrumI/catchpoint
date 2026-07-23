@@ -483,6 +483,15 @@ hr{ border:none; border-top:1px solid var(--line); margin:16px 0; }
 .fish-tile.locked .fish-name{ color:var(--muted); }
 .fish-tile.locked .fish-points{ color:var(--muted); }
 
+/* Owner-only "+" tile that opens the add-species popup. */
+.fish-tile-add{ border-style:dashed; justify-content:center; }
+.fish-tile-add .fish-add-plus{
+  height:52px; display:flex; align-items:center; justify-content:center;
+  font-size:2.1rem; line-height:1; color:var(--brand); font-weight:300;
+}
+.fish-tile-add .fish-name{ color:var(--brand); }
+.fish-tile-add:hover{ background:rgba(230,184,77,.10); }
+
 /* CP-34: species detail popup (Fish Dex entry). */
 .species-modal-head{ display:flex; gap:16px; align-items:center; flex-wrap:wrap; margin:2px 0 14px; }
 .species-modal-img{
