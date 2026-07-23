@@ -1255,10 +1255,8 @@ async function initPlayer(){
     });
   }
 
-  document.getElementById('plFilterSort')?.addEventListener('change', ()=> rerender(0));
   document.getElementById('plFilterClear')?.addEventListener('click', ()=>{
     if(searchInput) searchInput.value='';
-    const so=document.getElementById('plFilterSort'); if(so) so.value='date';
     calHost?._clear?.();
     rerender(0);
   });
@@ -1349,13 +1347,12 @@ async function renderPlayerCatches(gid, game, scores, targetId, myId, page, isSe
   const from = page * FEED_PAGE_SIZE;
   const to = from + FEED_PAGE_SIZE - 1;
   const search = (document.getElementById('plSearch')?.value || '').trim();
-  const sortBy = document.getElementById('plFilterSort')?.value || 'date';
   const filterDate = document.getElementById('plCalendar')?.dataset.selected || ''; // CP-22
 
   let query = sb.from('catches')
     .select('id, user_id, weight, length, bait, location, caught_at, time_manual, status, is_favorite, species(id, name, points, status), catch_photos(url)', { count: 'exact' })
     .eq('game_id', gid).eq('user_id', targetId)
-    .order(sortBy === 'weight' ? 'weight' : 'caught_at', { ascending: false, nullsFirst: false })
+    .order('caught_at', { ascending: false, nullsFirst: false })
     .range(from, to);
   if(search){
     // One search box over species / bait / location. Strip characters that would
