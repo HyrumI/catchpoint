@@ -331,40 +331,62 @@ async function refreshGameBoards(gid, game, myId, isViewer){
     rateByUser = computeCatchRate(trips||[], scoreCatches||[], game.min_trip_minutes);
   }
   renderLeaderboard(gid, game, playerIds, profilesMap, scores, memberNames, rateByUser);
-  renderSpeciesCounts('gameStats', scoreCatches||[]);
+  renderSpeciesCollection('gameStats', gid, scoreCatches||[]);
   await Promise.all([
     renderFeed(gid, game, scores, myId, 0, isViewer),
     renderGameCarousel(gid, game, scoreCatches||[], scores)
   ]);
 }
 
-// CP-20: per-species catch counts as chips ("Largemouth x14"). Counts approved
-// catches with an active species; pass userId to scope to a single player.
-// CP-53: rendered inside a collapsible <details> ("Catch stats"); the host's
-// sibling <summary id="<hostId>Summary"> in panel <details id="<hostId>Panel">
-// gets a "Show/Hide catch stats (N)" label (N = total catches counted).
-function renderSpeciesCounts(hostId, catches, userId){
+// CP-34: species collection grid ("Fish Dex"). Shows every ACTIVE species in
+// the game as a fish silhouette + name; species that have been caught render
+// in full colour with their catch count, uncaught species render as a greyed-
+// out silhouette (name only). Pass userId to scope the counts — and so the
+// caught/locked split — to a single player; omit it for the whole-game view.
+// Rendered inside the same collapsible <details> panel the old count chips
+// used: sibling <summary id="<hostId>Summary"> in <details id="<hostId>Panel">.
+async function renderSpeciesCollection(hostId, gid, catches, userId){
   const host = document.getElementById(hostId); if(!host) return;
   const panel = document.getElementById(hostId + 'Panel');
   const summary = document.getElementById(hostId + 'Summary');
+
+  const { data: species, error } = await sb.from('species')
+    .select('id, name, catalog_key, image_path')
+    .eq('game_id', gid).eq('status', 'active').order('name');
+  if(error){ host.innerHTML = ''; if(panel) panel.style.display = 'none'; return; }
+  if(!species || species.length === 0){
+    host.innerHTML = ''; if(panel) panel.style.display = 'none'; return;
+  }
+  if(panel) panel.style.display = '';
+
+  // Approved-catch counts per species id, scoped to userId when given.
   const counts = new Map();
   for(const c of catches){
     if(userId && c.user_id !== userId) continue;
     if(c.status && c.status !== 'approved') continue;
     const sp = c.species;
     if(!sp || sp.status !== 'active') continue;
-    counts.set(sp.name, (counts.get(sp.name) || 0) + 1);
+    counts.set(sp.id, (counts.get(sp.id) || 0) + 1);
   }
-  if(counts.size === 0){ host.innerHTML = ''; if(panel) panel.style.display = 'none'; return; }
-  if(panel) panel.style.display = '';
-  const items = [...counts.entries()].sort((a,b)=> b[1]-a[1] || a[0].localeCompare(b[0]));
-  const total = [...counts.values()].reduce((a,b)=> a+b, 0);
+
+  // Caught tiles first (highest count first), then locked species by name.
+  const rows = species.map(s => ({ s, n: counts.get(s.id) || 0 }));
+  rows.sort((a,b)=> (b.n>0) - (a.n>0) || b.n - a.n || a.s.name.localeCompare(b.s.name));
+  const caught = rows.filter(r => r.n > 0).length;
+
   host.innerHTML =
-    `<div class="species-stats">` +
-    items.map(([name,n])=> `<span class="bounty-chip">${esc(name)} ×${n}</span>`).join('') +
+    `<div class="species-collection">` +
+    rows.map(({s,n})=>
+      `<div class="fish-tile${n>0 ? '' : ' locked'}">` +
+        `<div class="fish-cell">${speciesArtHTML(s)}</div>` +
+        `<div class="fish-name">${esc(s.name)}</div>` +
+        (n>0 ? `<div class="fish-count">×${n}</div>` : '') +
+      `</div>`
+    ).join('') +
     `</div>`;
+
   if(panel && summary){
-    const setLabel = ()=>{ summary.textContent = `${panel.open ? 'Hide' : 'Show'} catch stats (${total})`; };
+    const setLabel = ()=>{ summary.textContent = `${panel.open ? 'Hide' : 'Show'} collection (${caught}/${species.length})`; };
     setLabel();
     panel.ontoggle = setLabel;   // property assignment: safe to re-run each render
   }
@@ -871,7 +893,7 @@ async function initPlayer(){
     rerender(0);
   });
 
-  renderSpeciesCounts('plStats', scoreCatches||[], targetId);
+  renderSpeciesCollection('plStats', gid, scoreCatches||[], targetId);
   renderPlayerTrips(gid, targetId);
   await Promise.all([
     renderPlayerCarousel(gid, game, targetId),
