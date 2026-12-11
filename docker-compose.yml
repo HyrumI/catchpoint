@@ -1,0 +1,39 @@
+# Runs CatchPoint and its own PostgreSQL database.
+# Needs a .env next to this file with POSTGRES_PASSWORD (and optional VAPID_* keys).
+# The app listens only on this machine (127.0.0.1:8130); a Cloudflare Tunnel
+# publishes it on the internet over https.
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: catchpoint-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: catchpoint
+      POSTGRES_DB: catchpoint
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - catchpoint-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U catchpoint -d catchpoint"]
+      interval: 5s
+      retries: 20
+
+  app:
+    build: .
+    image: catchpoint:local
+    container_name: catchpoint
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://catchpoint:${POSTGRES_PASSWORD}@db:5432/catchpoint
+      COOKIE_SECURE: "true"
+      VAPID_PUBLIC_KEY: ${VAPID_PUBLIC_KEY:-}
+      VAPID_PRIVATE_KEY: ${VAPID_PRIVATE_KEY:-}
+      VAPID_SUBJECT: ${VAPID_SUBJECT:-mailto:admin@example.com}
+    ports:
+      - "127.0.0.1:8130:3001"
+
+volumes:
+  catchpoint-data:

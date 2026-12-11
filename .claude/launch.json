@@ -1,11 +1,7 @@
 {
   "version": "0.0.1",
   "configurations": [
-    {
-      "name": "catchpoint-static",
-      "runtimeExecutable": "npx",
-      "runtimeArgs": ["-y", "serve", "-l", "4321", "."],
-      "port": 4321
-    }
+    { "name": "server", "runtimeExecutable": "npm", "runtimeArgs": ["run", "server-dev"], "port": 3001 },
+    { "name": "client", "runtimeExecutable": "npm", "runtimeArgs": ["run", "client-dev"], "port": 5173 }
   ]
 }

@@ -1,0 +1,35 @@
+{
+  "name": "catchpoint",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Fishing competitions with friends: React + Express + PostgreSQL",
+  "engines": {
+    "node": ">=22.9"
+  },
+  "scripts": {
+    "migrate": "node --env-file-if-exists=.env server/db/migrate.js",
+    "seed": "node --env-file-if-exists=.env server/db/seed.js",
+    "server-dev": "node --watch --env-file-if-exists=.env server/index.js",
+    "client-dev": "vite",
+    "build": "vite build",
+    "start": "node --env-file-if-exists=.env server/index.js",
+    "test": "node --env-file-if-exists=.env --test --test-concurrency=1 server/tests/*.test.js",
+    "vapid": "node -e \"import('web-push').then(w=>{const k=w.generateVAPIDKeys();console.log('VAPID_PUBLIC_KEY='+k.publicKey+'\\nVAPID_PRIVATE_KEY='+k.privateKey)})\""
+  },
+  "dependencies": {
+    "bcryptjs": "^3.0.3",
+    "cookie-parser": "^1.4.7",
+    "express": "^5.3.0",
+    "multer": "^2.5.0",
+    "pg": "^8.23.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "react-router": "^8.5.4",
+    "web-push": "^4.0.0"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-react": "^6.3.1",
+    "vite": "^8.4.2"
+  }
+}

@@ -1,9 +1,0 @@
-.git
-.github
-.claude
-.wrangler
-node_modules
-push-worker
-db
-.gitignore
-.assetsignore
