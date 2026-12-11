@@ -180,15 +180,63 @@ export function FeedRow({ c, board, challenged }) {
 }
 
 const FEED_PAGE = 5;
+const FEED_SORTS = {
+  newest: (a, b) => new Date(b.caught_at) - new Date(a.caught_at),
+  oldest: (a, b) => new Date(a.caught_at) - new Date(b.caught_at),
+  points: (a, b) => (b.points || 0) - (a.points || 0),
+  heaviest: (a, b) => (b.weight ?? -1) - (a.weight ?? -1),
+};
+
 function Feed({ board }) {
   const [page, setPage] = useState(0);
-  const pinned = board.catches.filter((c) => c.status === 'challenged');
-  const rest = board.catches.filter((c) => c.status !== 'challenged');
+  const [species, setSpecies] = useState('');
+  const [angler, setAngler] = useState('');
+  const [sort, setSort] = useState('newest');
+
+  // Only offer species and anglers that actually appear in the feed.
+  const speciesOptions = useMemo(() => {
+    const m = new Map();
+    for (const c of board.catches) if (c.species) m.set(c.species.id, c.species.name);
+    return [...m].sort((a, b) => a[1].localeCompare(b[1]));
+  }, [board.catches]);
+  const anglerOptions = useMemo(() => {
+    const ids = [...new Set(board.catches.map((c) => c.user_id))];
+    return ids.map((id) => [id, nameOf(board.profiles[id])]).sort((a, b) => a[1].localeCompare(b[1]));
+  }, [board.catches, board.profiles]);
+
+  if (!board.catches.length) return <div className="muted">No catches yet.</div>;
+
+  const filtered = board.catches
+    .filter((c) => (!species || c.species?.id === species) && (!angler || c.user_id === angler))
+    .sort(FEED_SORTS[sort]);
+  const pinned = filtered.filter((c) => c.status === 'challenged');
+  const rest = filtered.filter((c) => c.status !== 'challenged');
   const pages = Math.ceil(rest.length / FEED_PAGE);
   const slice = rest.slice(page * FEED_PAGE, (page + 1) * FEED_PAGE);
-  if (!board.catches.length) return <div className="muted">No catches yet.</div>;
+  const filtering = species || angler;
+  const change = (set) => (e) => { set(e.target.value); setPage(0); };
+
   return (
     <div className="stack">
+      <div className="feed-filters">
+        <select aria-label="Filter by species" value={species} onChange={change(setSpecies)}>
+          <option value="">All species</option>
+          {speciesOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select>
+        <select aria-label="Filter by angler" value={angler} onChange={change(setAngler)}>
+          <option value="">All anglers</option>
+          {anglerOptions.map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+        </select>
+        <select aria-label="Sort catches" value={sort} onChange={change(setSort)}>
+          <option value="newest">Newest first</option>
+          <option value="oldest">Oldest first</option>
+          <option value="points">Most points</option>
+          <option value="heaviest">Heaviest</option>
+        </select>
+        {filtering && <button type="button" className="btn btn-ghost" onClick={() => { setSpecies(''); setAngler(''); setPage(0); }}>Clear</button>}
+      </div>
+      {filtering && <div className="muted small">{filtered.length} catch{filtered.length === 1 ? '' : 'es'} match.</div>}
+      {!filtered.length && <div className="muted">No catches match these filters.</div>}
       {page === 0 && pinned.length > 0 && (
         <>
           <div className="feed-pinned-head">Under challenge ({pinned.length})</div>

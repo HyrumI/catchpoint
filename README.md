@@ -27,11 +27,32 @@ To try joining, sign up as a new user, open **Find / Join games**, choose **Join
 - Ask the owner to revalue a species
 - Trips: start a trip, quick-add catches as they happen with the time stamped, fill in the details later, then end the trip to submit them all. Trip history and a catch-rate stat.
 - Game page: a stats bar, the owner's review queue, the leaderboard, a photo carousel, the species collection with stats for each species, and a catch feed with challenges pinned at the top
+- Catch feed: filter by species and angler, sort by newest, oldest, most points or heaviest, five catches per page
 - Player pages: score, species collection, trips, a catch calendar and search
 - Challenges: open one, vote keep or remove, or the owner decides
 - Game management (owner): status (active, paused or ended), bonuses, required fields and units, which stats to show, the join code, players (remove, or reassign catches) and deleting the game
 - Per-game settings: an in-game display name and your own background photo
 - Push notifications (optional), and the app can be installed on a phone (PWA)
+
+## Changes from the proposal
+
+[PROPOSAL.md](PROPOSAL.md) is unchanged. Here is how the finished project differs from it.
+
+**Built as proposed:** every core feature: accounts and profiles, creating and joining games, owner-managed species and points, catches with photos, the leaderboard with first-catch and record bonuses, the catch feed with filters and pagination, and challenges with voting.
+
+**Stretch goals:**
+- **View-only spectators: done.** Members can join as a viewer, who can see everything but can't log catches, challenge or vote.
+- **Live updates over WebSockets: not done.** The game page has a Refresh button, and push notifications tell players about new catches, records and challenges.
+- **Season stats and charts: not done.** The species popup and player pages show stats (top angler, best month, best time of day, top bait, catch rate) as text rather than charts.
+
+**Added beyond the proposal:** fishing trips, species suggestions with owner approval and appeals, revalue requests, a big-fish bonus, game passwords and statuses, catch reassignment, per-game display names and backgrounds, push notifications, and an installable app. These all come from my earlier version of CatchPoint, which I ported in full.
+
+**Design changes:**
+- **More tables (17 instead of 8)** to support those features. The eight proposed tables are all here, except that `votes` is named `challenge_votes`.
+- **Some endpoints were renamed or combined.** `GET /api/games/:id/leaderboard` became `GET /api/games/:id/board`, which returns the leaderboard together with the catches and species, so the game page loads with one request. Votes are `POST /api/challenges/:id/vote`.
+- **Scoring is calculated in JavaScript on the server** (`server/lib/scoring.js`) from the catches the database returns, instead of in a single SQL query. Every request still recalculates it, so editing, deleting or rejecting a catch changes the scores right away.
+- **Photos are stored in PostgreSQL**, which settles the risk the proposal raised about where uploads would live. They're resized in the browser before upload and served only to members of the game.
+- **Hosting:** the site runs on my own home server in Docker, reached through a Cloudflare Tunnel, instead of a hosting service.
 
 ## Scoring rules
 

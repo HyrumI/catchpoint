@@ -626,3 +626,7 @@ body.modal-open{ overflow:hidden; }
   color:var(--on-brand); border-color:var(--brand-strong);
   background:linear-gradient(180deg,var(--brand-2),var(--brand));
 }
+
+/* Catch feed filters */
+.feed-filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.feed-filters select { width: auto; flex: 1 1 140px; min-width: 0; }
